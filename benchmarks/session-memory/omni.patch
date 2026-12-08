@@ -1,0 +1,81 @@
+diff --git a/data/locomo/prepare_locomo.py b/data/locomo/prepare_locomo.py
+index 62470cc..5d6971c 100644
+--- a/data/locomo/prepare_locomo.py
++++ b/data/locomo/prepare_locomo.py
+@@ -26,3 +26,3 @@ import urllib.request
+
+-RAW_URL = "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json"
++RAW_URL = "https://raw.githubusercontent.com/snap-research/locomo/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/data/locomo10.json"
+ OUTPUT_DIR = os.path.dirname(os.path.abspath(__file__))
+diff --git a/data/longmemeval/prepare_longmemeval.py b/data/longmemeval/prepare_longmemeval.py
+index 36ce917..55f8d9e 100644
+--- a/data/longmemeval/prepare_longmemeval.py
++++ b/data/longmemeval/prepare_longmemeval.py
+@@ -28,3 +28,3 @@ import urllib.request
+
+-REPO_BASE = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main"
++REPO_BASE = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/98d7416c24c778c2fee6e6f3006e7a073259d48f"
+
+diff --git a/scripts/_experiment_utils.sh b/scripts/_experiment_utils.sh
+index aecc9dc..47b7f36 100755
+--- a/scripts/_experiment_utils.sh
++++ b/scripts/_experiment_utils.sh
+@@ -379,3 +379,3 @@ save_experiment_config() {
+     # 3) Snapshot of env file (mask sensitive values)
+-    sed -E 's/(.*(_KEY|_SECRET|_TOKEN|_PASSWORD)=).*/\1***/' "$OMNIMEMEVAL_ENV_FILE" > "$dest/snapshot_eval.env"
++    sed -nE '/^(ANSWER_MODEL|EVAL_MODEL|LLM_WORKERS|TOPK)=/p' "$OMNIMEMEVAL_ENV_FILE" > "$dest/snapshot_eval.env"
+
+diff --git a/scripts/client_factory/registry.py b/scripts/client_factory/registry.py
+index 00b58a6..0f0206f 100644
+--- a/scripts/client_factory/registry.py
++++ b/scripts/client_factory/registry.py
+@@ -21,2 +21,4 @@ DEFAULT_LIB = "memos"
+ _LIB_CLIENT_REGISTRY = {
++    "recent": ("session_client", "RecentClient"),
++    "zg":     ("session_client", "ZgClient"),
+     "memos":       ("memos_client",       "MemosClient"),
+diff --git a/scripts/locomo/locomo_ingestion.py b/scripts/locomo/locomo_ingestion.py
+index b9338e0..dddb06b 100644
+--- a/scripts/locomo/locomo_ingestion.py
++++ b/scripts/locomo/locomo_ingestion.py
+@@ -198,3 +198,3 @@ def ingest_session(client, session, frame, metadata):
+     # as the Hindsight client does.
+-    elif frame == "cachly":
++    elif frame in {"cachly", "recent", "zg"}:
+         spoken = [c for c in session if c.get("speaker") in (metadata["speaker_a"], metadata["speaker_b"])]
+@@ -206,3 +206,4 @@ def ingest_session(client, session, frame, metadata):
+         inject_time(messages, dt, frame)
+-        client.add(messages, speaker_a_user_id)
++        extra = {} if frame == "cachly" else {"session_key": session_key}
++        client.add(messages, speaker_a_user_id, **extra)
+
+diff --git a/scripts/locomo/locomo_search.py b/scripts/locomo/locomo_search.py
+index 3faec2a..333d31e 100644
+--- a/scripts/locomo/locomo_search.py
++++ b/scripts/locomo/locomo_search.py
+@@ -273,2 +273,4 @@ def search_query(client, query, metadata, frame, top_k=20):
+         "cachly": shared_conv_search,
++        "recent": shared_conv_search,
++        "zg": shared_conv_search,
+         "cpersona": shared_conv_search,
+diff --git a/scripts/utils/ingest_helpers.py b/scripts/utils/ingest_helpers.py
+index e4a0da4..54ff0f7 100644
+--- a/scripts/utils/ingest_helpers.py
++++ b/scripts/utils/ingest_helpers.py
+@@ -56,2 +56,3 @@ class AddCallTimer:
+ _CHAT_TIME_LIBS = frozenset({
++    "recent", "zg",
+     "memos", "everos", "mem0", "cognee", "backboard",
+@@ -65,2 +66,3 @@ _CONV_ID_LIBS = frozenset({"memos", "everos"})
+ _SESSION_KEY_LIBS = frozenset({
++    "recent", "zg",
+     "cognee", "backboard", "memorylake", "letta", "hindsight", "graphiti",
+diff --git a/scripts/utils/search_helpers.py b/scripts/utils/search_helpers.py
+index 6b1c4d6..5690fc1 100644
+--- a/scripts/utils/search_helpers.py
++++ b/scripts/utils/search_helpers.py
+@@ -203,2 +203,4 @@ DEFAULT_SEARCH_DISPATCH = {
+     "cachly": generic_text_search,
++    "recent": generic_text_search,
++    "zg": generic_text_search,
+     "cpersona": generic_text_search,

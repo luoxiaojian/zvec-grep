@@ -13,6 +13,7 @@ Retrieval-only 衡量不同产品版本的检索质量；e2e 衡量 Agent 接入
 | Retrieval-only      | SWE-QA20、BEIR、DuRetrieval、Quarry、AACR traces（六题语义诊断、一题精确查找对照）及 ViDoRe v3 HR（318 道英文问题）；hybrid、fts、vector 三种模式 | [SWE-QA20 runner](zg-retrieval/README.md#run-swe-qa20-locally)、[扩展套件 runner](zg-retrieval/expansion/README.md)、[完整 PDF HR](zg-retrieval/pdf/hr/README.md) |
 | SWE-QA e2e          | 20 道软件工程问答；baseline 与 zvec-grep 两组 Agent                                                              | [配置与小规模运行](swe-qa-bench/README_CN.md#本地配置)                                                              |
 | BrowseComp-Plus e2e | 固定文档库上的 100 道问答                                                                                        | [配置与运行](browse-comp-plus/README_CN.md)                                                                         |
+| 会话记忆问答 | LongMemEval-S 和 LoCoMo，对比最近消息、zg 混合检索和可选的 cachly | [离线测试与本地运行](session-memory/README.md) |
 
 开发阶段 CI 使用自己的 fork。在 **Actions → Retrieval-only → Run workflow** 选择 harness 版本，将 `candidate_ref` 设为要编译的 Rust 源码分支、tag 或 commit；保持 `embedding=local` 即可不配置模型 API Key。单版本报告和 artifacts 见 [Retrieval 指南](zg-retrieval/README.md#run)。独立的 **Retrieval-only PR** 手动入口支持用同一份 harness 对比两个完整 commit SHA。
 

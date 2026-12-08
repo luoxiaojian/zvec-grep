@@ -15,6 +15,7 @@ resource use. Setup, frozen inputs and scoring details live with each suite.
 | Retrieval-only      | SWE-QA20, BEIR, DuRetrieval, Quarry, AACR traces (six semantic diagnostics; one lookup control) and ViDoRe v3 HR (318 English queries); hybrid, fts and vector | [SWE-QA20 runner](zg-retrieval/README.md#run-swe-qa20-locally), [expansion runners](zg-retrieval/expansion/README.md), [complete PDF HR](zg-retrieval/pdf/hr/README.md) |
 | SWE-QA e2e          | 20 software-engineering questions; baseline vs zvec-grep agent profiles                                                     | [Setup and smoke runs](swe-qa-bench/README.md#local-setup)                                                            |
 | BrowseComp-Plus e2e | 100 questions over a fixed document corpus                                                                                  | [Setup and execution](browse-comp-plus/README.md)                                                                     |
+| Session memory QA   | LongMemEval-S and LoCoMo with recent messages, zg hybrid search, and optional cachly                                         | [Offline tests and local runs](session-memory/README.md)                                                              |
 
 For development CI, use your own fork. In **Actions → Retrieval-only → Run
 workflow**, select the harness revision, set `candidate_ref` to the Rust source
