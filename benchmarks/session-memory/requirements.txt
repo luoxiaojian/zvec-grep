@@ -1,0 +1,14 @@
+# OmniMemEval's default LLM judge and lexical metrics for both suites.
+python-dotenv
+requests
+numpy
+pandas
+rich
+openai==3.66.0
+httpx2>=2.12,<3
+tiktoken
+pydantic
+nltk
+rouge-score
+scipy
+openpyxl

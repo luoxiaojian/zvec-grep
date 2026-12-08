@@ -24,7 +24,8 @@ MESSAGES = [
 
 
 def index_result(count):
-    stats = dict(files_scanned=count, files_failed=0, skipped_counts={})
+    stats = dict(files_scanned=count, files_failed=0, files_pending=0,
+                 skipped_counts=dict(binary=0, empty=0, too_large=0, unsupported=0))
     return subprocess.CompletedProcess([], 0, "", "Index diagnostics: " + json.dumps(stats))
 
 
@@ -91,8 +92,12 @@ class LocalTest(unittest.TestCase):
     def test_failed_or_incomplete_index_never_becomes_a_miss(self, run):
         client = ZgClient()
         client.add(MESSAGES, "u", session_key="session_1")
-        run.side_effect = [index_result(1), subprocess.CompletedProcess([], 1, "", "failed")]
-        for _ in range(2):
+        skipped = index_result(2)
+        skipped.stderr = skipped.stderr.replace('"binary": 0', '"binary": 1')
+        pending = index_result(2)
+        pending.stderr = pending.stderr.replace('"files_pending": 0', '"files_pending": 1')
+        run.side_effect = [index_result(1), skipped, pending, subprocess.CompletedProcess([], 1, "", "failed")]
+        for _ in range(4):
             with self.assertRaises(RuntimeError):
                 client.search("test", "u", 5)
 
@@ -132,24 +137,60 @@ class LocalTest(unittest.TestCase):
             data.write_text("[]")
             bench.run(args)
             self.assertEqual(invoke.call_count, 2)
+            self.assertTrue((out / ".answer_complete").exists())
             self.assertNotIn("MOCK_API_KEY", (out / "answer.json").read_text())
             self.assertIn("MOCK_MODEL", (out / "answer.json").read_text())
+
+    def test_replay_requires_no_key_and_rejects_changes_before_answer(self):
+        data = self.root / bench.DATA["lme"]
+        data.parent.mkdir(parents=True)
+        data.write_text("[]")
+        out = self.root / "results/lme/cachly-mock"
+        env = self.root / ".env"
+        env.write_text("\n".join(f"{stage}_{key}=mock" for stage in ("ANSWER", "EVAL")
+                                 for key in ("MODEL", "BASE_URL", "API_KEY")))
+        args = Namespace(suite="lme", backend="cachly", version="mock", phase="answer", env=env)
+        with (patch.object(bench, "OMNI", self.root), patch.object(bench, "check_harness"),
+              patch("bench.prepare_archive"), patch("bench.validate_archive", return_value=b"{}"),
+              patch("bench.subprocess.run") as invoke):
+            bench.replay("lme")
+            self.assertFalse(out.exists())
+            bench.replay("lme", "mock")
+            self.assertTrue((out / ".step_2_done").exists())
+            with self.assertRaisesRegex(SystemExit, "already exist"):
+                bench.replay("lme", "mock")
+            search = out / "cachly_lme_search_results.json"
+            search.write_text("tampered")
+            with self.assertRaisesRegex(SystemExit, "Replay data changed"):
+                bench.run(args)
+            invoke.assert_not_called()
+            search.write_bytes(b"{}")
+            invoke.side_effect = subprocess.CalledProcessError(1, "mock")
+            with self.assertRaises(subprocess.CalledProcessError):
+                bench.run(args)
+            self.assertFalse((out / ".answer_complete").exists())
+            self.assertEqual(invoke.call_args.args[0][-4:], ["--from-step", "3", "--to-step", "6"])
+            with self.assertRaisesRegex(SystemExit, "already attempted"):
+                bench.run(args)
 
     def test_compare_requires_matching_models_and_full_coverage(self):
         for backend in ("recent", "zg", "cachly"):
             out = self.root / "results/locomo" / f"{backend}-mock"
             out.mkdir(parents=True)
-            (out / ".step_6_done").touch()
+            (out / ".answer_complete").touch()
             config = {k: "same" for k in bench.PROTOCOL}
-            config.update(answer_model="a", judge_model="b")
+            config.update(answer_model="a", judge_model="b",
+                          retrieval="replay" if backend == "cachly" else "live")
             (out / "answer.json").write_text(json.dumps(config))
+            usage = dict(modules={"ANSWER": dict(call_count=1540, prompt_tokens=15400)})
+            (out / "token_usage_answer.json").write_text(json.dumps(usage))
             grades = dict(category_scores={"1": {"total": 1540}},
                           metrics={"llm_judge_score": 0.50, "context_tokens": 70})
             path = out / f"{backend}_locomo_grades.json"
             path.write_text(json.dumps(grades))
         with patch.object(bench, "OMNI", self.root), patch("builtins.print") as emit:
             bench.compare("locomo", "mock", True)
-            self.assertIn("cachly\t1540\t50.00%", emit.call_args.args[0])
+            self.assertIn("cachly-replay\t1540\t50.00%\t70.0\t10.0", emit.call_args.args[0])
             grades["category_scores"]["1"]["total"] = 1539
             path.write_text(json.dumps(grades))
             with self.assertRaisesRegex(SystemExit, "Incomplete coverage"):

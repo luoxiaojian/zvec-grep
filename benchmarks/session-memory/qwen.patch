@@ -1,0 +1,56 @@
+diff --git a/scripts/locomo/locomo_eval.py b/scripts/locomo/locomo_eval.py
+index f8e635f..8656798 100644
+--- a/scripts/locomo/locomo_eval.py
++++ b/scripts/locomo/locomo_eval.py
+@@ -11,3 +11,2 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ import numpy as np
+-import transformers
+
+@@ -35,3 +34,2 @@ from locomo_common import (
+ logging.basicConfig(level=logging.CRITICAL)
+-transformers.logging.set_verbosity_error()
+
+@@ -434,2 +432,4 @@ async def main(
+
++    from utils.token_tracker import get_tracker
++    get_tracker().save(f"{results_dir}/token_usage_eval.json")
+     atomic_json_dump(
+diff --git a/scripts/longmemeval/lme_eval.py b/scripts/longmemeval/lme_eval.py
+index 18765f0..8550917 100644
+--- a/scripts/longmemeval/lme_eval.py
++++ b/scripts/longmemeval/lme_eval.py
+@@ -10,3 +10,2 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ import numpy as np
+-import transformers
+
+@@ -31,3 +30,2 @@ from longmemeval.lme_common import (
+ logging.basicConfig(level=logging.CRITICAL)
+-transformers.logging.set_verbosity_error()
+
+@@ -370,2 +368,4 @@ async def main(
+     results_dir = f"results/lme/{frame}-{version}"
++    from utils.token_tracker import get_tracker
++    get_tracker().save(f"{results_dir}/token_usage_eval.json")
+     atomic_json_dump(
+diff --git a/scripts/utils/llm_client.py b/scripts/utils/llm_client.py
+index a574391..df9099b 100644
+--- a/scripts/utils/llm_client.py
++++ b/scripts/utils/llm_client.py
+@@ -321,2 +321,5 @@ class _TrackedAsyncCompletions:
+     async def create(self, *args, **kwargs):
++        # Both suites share this path for answer generation and judging.
++        if kwargs.get("model", "").startswith(("qwen3.7-", "qwen3.8-")):
++            kwargs["extra_body"] = {**(kwargs.get("extra_body") or {}), "enable_thinking": False}
+         resp = await _acall_with_retries(
+diff --git a/scripts/utils/nlp_metrics.py b/scripts/utils/nlp_metrics.py
+index 07dc321..371902f 100644
+--- a/scripts/utils/nlp_metrics.py
++++ b/scripts/utils/nlp_metrics.py
+@@ -24,3 +24,2 @@ import nltk
+ import tiktoken
+-from bert_score import score as bert_score
+ from nltk.translate.bleu_score import SmoothingFunction, sentence_bleu
+@@ -178,2 +177,3 @@ def calculate_nlp_metrics(gold_answer: str, response: str, context: str, options
+     if "semantic" in options:
++        from bert_score import score as bert_score
+         metrics["semantic"] = {}

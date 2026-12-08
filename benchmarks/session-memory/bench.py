@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cachly_replay import RELEASES, prepare_archive, validate_archive
 from session_client import EMBEDDING
 
 HERE = Path(__file__).resolve().parent
@@ -22,10 +23,11 @@ DATA = {
     "locomo": "data/locomo/locomo10.json",
 }
 PATCH = HERE / "omni.patch"
+QWEN_PATCH = HERE / "qwen.patch"
 CLIENT = HERE / "session_client.py"
 TOP_K = 20
 EXPECTED = {"lme": 500, "locomo": 1540}
-PROTOCOL = ("omni", "patch_sha256", "adapter_sha256", "data_sha256", "top_k")
+PROTOCOL = ("omni", "patch_sha256", "qwen_sha256", "adapter_sha256", "data_sha256", "top_k")
 
 
 def git(*args):
@@ -35,7 +37,7 @@ def git(*args):
 def check_harness():
     if not (OMNI / ".git").is_dir() or git("rev-parse", "HEAD") != REVISION:
         raise SystemExit("Missing or incompatible OmniMemEval checkout. Run bench.py prepare.")
-    git("apply", "--reverse", "--check", str(PATCH))
+    git("apply", "--reverse", "--check", str(PATCH), str(QWEN_PATCH))
     if (OMNI / "scripts/client_factory/session_client.py").read_bytes() != CLIENT.read_bytes():
         raise SystemExit("Adapter changed. Run bench.py prepare again.")
 
@@ -52,9 +54,12 @@ def prepare():
         git("checkout", "-q", "--detach", REVISION)
     if git("rev-parse", "HEAD") != REVISION:
         raise SystemExit(f"Unexpected OmniMemEval revision under {OMNI}")
-    if not git("status", "--porcelain", "--untracked-files=no"):
-        git("apply", str(PATCH))
-    git("apply", "--reverse", "--check", str(PATCH))
+    # Allow the original bridge to be upgraded without resetting its checkout.
+    for patch in (PATCH, QWEN_PATCH):
+        if subprocess.run(["git", "-C", OMNI, "apply", "--check", str(patch)],
+                          stderr=subprocess.DEVNULL).returncode == 0:
+            git("apply", str(patch))
+        git("apply", "--reverse", "--check", str(patch))
     shutil.copyfile(CLIENT, OMNI / "scripts/client_factory/session_client.py")
     print(f"Prepared {OMNI} at {REVISION}. No dataset or model downloaded.")
 
@@ -62,6 +67,36 @@ def prepare():
 def digest(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def protocol(source):
+    return dict(omni=REVISION, patch_sha256=digest(PATCH), qwen_sha256=digest(QWEN_PATCH),
+                data_sha256=digest(source), adapter_sha256=digest(CLIENT), top_k=TOP_K)
+
+
+def replay(suite, version=None):
+    """Validate a release. Only a versioned import creates retrieval results."""
+    check_harness()
+    source = OMNI / DATA[suite]
+    if not source.is_file():
+        raise SystemExit(f"Prepare {source} first (see README).")
+    archive = prepare_archive(suite, ARTIFACTS / "cachly")
+    payload = validate_archive(suite, archive, source)
+    print(f"Verified {EXPECTED[suite]} historical cachly contexts for {suite}.")
+    if version is None:
+        return
+    out = OMNI / "results" / suite / f"cachly-{version}"
+    if out.exists():
+        raise SystemExit(f"Results already exist at {out}. Pick a fresh version.")
+    out.mkdir(parents=True)
+    search = out / f"cachly_{suite}_search_results.json"
+    search.write_bytes(payload)
+    url, sha = RELEASES[suite]
+    meta = dict(protocol(source), retrieval="replay", release=url, release_sha256=sha,
+                search_sha256=digest(search))
+    (out / "retrieve.json").write_text(json.dumps(meta, indent=2))
+    (out / ".step_2_done").touch()
+    print(f"Imported search records only into {out}. No API calls.")
 
 
 def command(phase, suite, backend, version, env_file):
@@ -103,11 +138,11 @@ def run(args):
     out = OMNI / "results" / args.suite / f"{args.backend}-{args.version}"
     env = dict(os.environ, ZG_SESSION_DIR=str(out / "local"),
                ZG_BENCH_HOME=str(ARTIFACTS / "zg-home"))
+    env.setdefault("TIKTOKEN_CACHE_DIR", str(ARTIFACTS / "tiktoken"))
     # The upstream shell scripts use 'python' for their subprocesses.
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
     cmd = command(args.phase, args.suite, args.backend, args.version, env_file)
-    metadata = dict(omni=REVISION, patch_sha256=digest(PATCH), data_sha256=digest(source),
-                    adapter_sha256=digest(CLIENT), top_k=TOP_K, command=cmd)
+    metadata = dict(protocol(source), command=cmd, retrieval="live")
     if args.phase == "retrieve":
         if out.exists():
             raise SystemExit(f"Results already exist at {out}. Pick a fresh version.")
@@ -122,8 +157,18 @@ def run(args):
         if not (out / ".step_2_done").is_file():
             raise SystemExit(f"Complete retrieval first for {out}.")
         previous = json.loads((out / "retrieve.json").read_text())
-        if any(previous[k] != metadata[k] for k in PROTOCOL):
+        if any(previous.get(k) != metadata[k] for k in PROTOCOL):
             raise SystemExit("Retrieval inputs changed. Use a fresh version.")
+        metadata["retrieval"] = previous["retrieval"]
+        if previous["retrieval"] == "replay":
+            search = out / f"cachly_{args.suite}_search_results.json"
+            if not search.is_file() or digest(search) != previous["search_sha256"]:
+                raise SystemExit("Replay data changed. Import a fresh version.")
+        for stage in ("ANSWER", "EVAL"):
+            if config[f"{stage}_BASE_URL"].startswith("https://.cn-beijing."):
+                raise SystemExit("Missing DASHSCOPE_WORKSPACE_ID in the Qwen configuration.")
+            if config[f"{stage}_MODEL"] == "qwen3.7-max-preview":
+                raise SystemExit("Use qwen3.7-max. The preview requires thinking mode.")
         metadata.update(answer_model=config["ANSWER_MODEL"], judge_model=config["EVAL_MODEL"])
         if (out / "answer.json").exists():
             raise SystemExit("Answer phase already attempted. Use a fresh version.")
@@ -131,6 +176,9 @@ def run(args):
     with (out / f"{args.phase}.json").open("x", encoding="utf-8") as f:
         json.dump(metadata, f, indent=2)
     subprocess.run(cmd, cwd=OMNI, env=env, check=True)
+    if args.phase == "answer":
+        # OmniMemEval removes all its step markers on successful completion.
+        (out / ".answer_complete").touch()
     print(f"Results: {out}")
 
 
@@ -140,7 +188,7 @@ def compare(suite, version, include_cachly):
     reference = None
     for backend in (["recent", "zg", "cachly"] if include_cachly else ["recent", "zg"]):
         out = OMNI / "results" / suite / f"{backend}-{version}"
-        if not (out / ".step_6_done").is_file():
+        if not (out / ".answer_complete").is_file():
             raise SystemExit(f"Incomplete run: {out}")
         config = json.loads((out / "answer.json").read_text())
         signature = [config[k] for k in (*PROTOCOL, "answer_model", "judge_model")]
@@ -152,15 +200,24 @@ def compare(suite, version, include_cachly):
         if count != EXPECTED[suite]:
             raise SystemExit(f"Incomplete coverage: {count}/{EXPECTED[suite]} in {out}")
         metrics = grades["metrics"]
-        rows.append(f"{backend}\t{count}\t{metrics['llm_judge_score']:.2%}\t{metrics['context_tokens']:.1f}")
-    print("backend\tquestions\taccuracy\tmean_context_tokens")
+        usage = json.loads((out / "token_usage_answer.json").read_text())["modules"]["ANSWER"]
+        if usage["call_count"] != count:
+            raise SystemExit(f"Incomplete answer usage: {out}")
+        label = "cachly-replay" if config["retrieval"] == "replay" else backend
+        rows.append(f"{label}\t{count}\t{metrics['llm_judge_score']:.2%}\t"
+                    f"{metrics['context_tokens']:.1f}\t{usage['prompt_tokens'] / count:.1f}")
+    print("backend\tquestions\taccuracy\tmean_raw_context_tokens\tmean_answer_prompt_tokens")
     print("\n".join(rows))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="phase", required=True)
-    commands.add_parser("prepare", help="Fetch the pinned harness and install the clients")
+    setup = commands.add_parser("prepare", help="Fetch the pinned harness and install the clients")
+    setup.add_argument("--replay", action="store_true", help="Cache and validate both releases against prepared data")
+    load = commands.add_parser("replay", help="Use official cachly retrieval only, without a service or key")
+    load.add_argument("suite", choices=DATA)
+    load.add_argument("--version", required=True)
     summary = commands.add_parser("compare", help="Compare saved results without model calls")
     summary.add_argument("suite", choices=DATA)
     summary.add_argument("--version", required=True)
@@ -177,10 +234,15 @@ def main():
     args = parser.parse_args()
     if args.phase == "prepare":
         prepare()
+        if args.replay:
+            for suite in DATA:
+                replay(suite)
     elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.version):
         parser.error("Use a simple alphanumeric version with optional hyphens or underscores.")
     elif args.phase == "compare":
         compare(args.suite, args.version, args.cachly)
+    elif args.phase == "replay":
+        replay(args.suite, args.version)
     else:
         run(args)
 

@@ -119,8 +119,8 @@ class ZgClient(RecentClient):
                               for line in result.stderr.splitlines()
                               if line.startswith("Index diagnostics: ")), None)
                 expected = len(list(corpus.glob("*.txt")))
-                if (not stats or not expected or stats["files_failed"]
-                        or stats["files_scanned"] != expected or stats["skipped_counts"]):
+                if (not stats or not expected or stats["files_failed"] or stats.get("files_pending")
+                        or stats["files_scanned"] != expected or any(stats["skipped_counts"].values())):
                     raise RuntimeError(f"Incomplete zg index for {expected} messages: {stats}")
                 marker.write_text(json.dumps(stats), encoding="utf-8")
                 build_s = time.monotonic() - started
