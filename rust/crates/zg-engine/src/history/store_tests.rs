@@ -106,6 +106,35 @@ fn fork_revisions_are_distinct_and_cutoffs_are_isolated() {
 }
 
 #[test]
+fn long_lexical_queries_union_all_batches_without_changing_bm25_scores() {
+    let dir = tempdir().expect("dir");
+    let mut db = HistoryStore::new(&dir.path().join("h"));
+    db.apply_batch(&[
+        append("first", "aaa"),
+        append("last", "zzz"),
+        append("both", "aaa zzz"),
+        append("other", "unrelated"),
+    ])
+    .expect("write");
+    let expected = db
+        .lexical_parts("u", "main", 4, "aaa zzz", 10)
+        .expect("single batch");
+    assert_eq!(expected.len(), 3);
+    // Query terms are sorted lexically. Place only non-matching tokens between
+    // the two endpoints so both candidate batches contribute and one row overlaps.
+    for extra in [30, 31, 63, 129] {
+        let mut tokens = vec![String::from("aaa"), String::from("zzz")];
+        tokens.extend((0..extra).map(|n| format!("filler{n:03}")));
+        assert_eq!(
+            db.lexical_parts("u", "main", 4, &tokens.join(" "), 10)
+                .expect("full query"),
+            expected,
+            "different candidates, rank or BM25 score with {extra} fillers",
+        );
+    }
+}
+
+#[test]
 fn bad_batch_rolls_back_and_lexical_stats_only_use_snapshot() {
     let dir = tempdir().expect("dir");
     let mut db = HistoryStore::new(&dir.path().join("h"));

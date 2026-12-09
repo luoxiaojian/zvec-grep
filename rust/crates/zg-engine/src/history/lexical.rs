@@ -119,7 +119,9 @@ pub(super) fn search(
         .keys()
         .map(|term| term_key(term).to_string())
         .collect();
-    for block in keys.chunks(128) {
+    // zvec permits at most 32 values in one CONTAIN_ANY predicate.
+    const MAX_CONTAIN_ANY_VALUES: usize = 32;
+    for block in keys.chunks(MAX_CONTAIN_ANY_VALUES) {
         let expr = format!("term_keys CONTAIN_ANY ({})", block.join(","));
         let matches =
             events::visible_rows(db, scope, branch, snapshot, filter, "lexical", Some(&expr))?;
