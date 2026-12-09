@@ -102,6 +102,15 @@ fn scope_snapshot_and_remote_permissions_are_explicit() {
         serde_json::from_value(serde_json::json!({"scope":"private","query":"q"}))
             .expect("defaults");
     assert_eq!(request, HistorySearch::new("private".into(), "q".into()));
+    assert_eq!(
+        request.vector_projection,
+        HistoryVectorProjection::Attributed
+    );
+    let body: HistorySearch = serde_json::from_value(serde_json::json!({
+        "scope": "private", "query": "q", "vector_projection": "body"
+    }))
+    .expect("explicit body projection");
+    assert_eq!(body.vector_projection, HistoryVectorProjection::Body);
     assert!(!request.allow_remote_history);
     assert_eq!(
         check_history_destination("http/remote", request.allow_remote_history)

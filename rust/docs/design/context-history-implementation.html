@@ -64,7 +64,7 @@ python3 -c 'import json; r=json.load(open("result.json")); print(json.dumps({"sc
 <p><code>scope</code> 由受信宿主分配。<code>as_of_seq</code> 是 zg 在该分支可见的知识截点。<code>filter</code> 支持 <code>session_instance</code>、<code>role</code>、<code>actor</code> 和源记录时间 <code>[recorded_from_ms, recorded_before_ms)</code>，在两路排名前生效。有时间界限时要求来源提供 <code>normalized_unix_ms</code>，保留原始时间字面值和未知精度。消息提到的事件日期还需要单独建模。</p>
 <p>分支通过 <code>fork</code> 固定继承截点。编辑保留旧修订。<code>retract</code> 屏蔽事件后，旧快照也无法回读。<code>erase</code> 清除该库中事件可读取的正文和派生向量。已导出的 trace 和备份有各自的保留期限。</p>
 <pre>{"scope":"me","branch":"main","query":"Which helmet did I buy?","mode":"hybrid","embedding":"local/potion-retrieval-32m","vector_projection":"attributed","limit":20,"candidate_limit":100,"vector_reserve":0,"max_bytes":8192}</pre>
-<p>CLI 默认 <code>lexical</code>，也支持 <code>vector</code> 或 <code>hybrid</code>。<code>body</code> 是默认向量检索键。<code>attributed</code> 可在同一源片段前加紧凑的说话人、角色和时间。两套缓存独立，投递均保留源引用。<code>vector_reserve</code> 允许混合查询优先取向量高位候选。远端 embedding 还需要调用方显式设置 <code>allow_remote_history</code> 并已有该工作区、模型和目标 endpoint 的授权。</p>
+<p>CLI 默认 <code>lexical</code>，也支持 <code>vector</code> 或 <code>hybrid</code>。默认 <code>attributed</code> 在向量输入中附上说话人、角色和记录时间。显式传 <code>vector_projection: "body"</code> 可仅按正文建键。两套缓存独立，投递均保留源引用。<code>vector_reserve</code> 允许混合查询优先取向量高位候选。远端 embedding 还需要调用方显式设置 <code>allow_remote_history</code> 并已有该工作区、模型和目标 endpoint 的授权。</p>
 <p class="refs"><a href="../../crates/zg-engine/src/history/types.rs">事件协议与过滤字段</a><a href="../../crates/zg-engine/src/history/search.rs">检索与打包</a><a href="../../crates/zg/src/history.rs">CLI 协议</a></p></details>
 </section>
 <section id="see"><h2>从搜索回执到模型输入</h2>

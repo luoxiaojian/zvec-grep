@@ -29,11 +29,13 @@ pub enum HistorySearchMode {
     Hybrid,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryVectorProjection {
-    #[default]
     Body,
+    #[default]
     Attributed,
 }
 

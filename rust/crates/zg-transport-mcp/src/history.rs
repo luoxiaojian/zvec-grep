@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use zg_engine::history::{
     HistoryOperation, HistoryOptions, HistoryReply,
-    search::{HistorySearch, HistorySearchMode},
+    search::{HistorySearch, HistorySearchMode, HistoryVectorProjection},
     types::{EvidenceRef, HistoryFilter},
 };
 
@@ -50,6 +50,9 @@ pub(super) struct SearchInput {
     pub query: String,
     /// Hybrid uses the local Potion model. Lexical only uses the local term index.
     pub mode: Option<SearchMode>,
+    /// Choose what the hybrid index embeds. Attributed includes speaker and recorded time.
+    #[serde(default)]
+    pub vector_projection: HistoryVectorProjection,
     /// Optional upper bound on the source sequence visible to this query.
     pub as_of_seq: Option<i64>,
     /// Match source fields within the host-bound history before retrieval.
@@ -91,6 +94,7 @@ impl ZvecGrepMcpServer {
         };
         search.as_of_seq = input.as_of_seq;
         search.filter = input.filter;
+        search.vector_projection = input.vector_projection;
         if let Some(limit) = input.limit {
             search.limit = limit;
         }
