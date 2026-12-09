@@ -53,6 +53,8 @@ pub(super) struct SearchInput {
     /// Choose what the hybrid index embeds. Attributed includes speaker and recorded time.
     #[serde(default)]
     pub vector_projection: HistoryVectorProjection,
+    /// Override the default hybrid source selection. Zero uses unmodified reciprocal rank fusion.
+    pub vector_reserve: Option<usize>,
     /// Optional upper bound on the source sequence visible to this query.
     pub as_of_seq: Option<i64>,
     /// Match source fields within the host-bound history before retrieval.
@@ -95,6 +97,7 @@ impl ZvecGrepMcpServer {
         search.as_of_seq = input.as_of_seq;
         search.filter = input.filter;
         search.vector_projection = input.vector_projection;
+        search.vector_reserve = input.vector_reserve;
         if let Some(limit) = input.limit {
             search.limit = limit;
         }

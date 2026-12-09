@@ -86,7 +86,7 @@ fn protects_a_single_route_hit_without_increasing_candidate_or_delivery_limits()
             .event_id,
         "lights"
     );
-    request.vector_reserve = 1;
+    request.vector_reserve = Some(1);
     let result = pack(&request, 42, candidates(), None);
     assert_eq!(result.hits[0].evidence.event_id, "helmet");
     assert_eq!(result.candidates[0].fusion_rank, 2);
@@ -94,6 +94,121 @@ fn protects_a_single_route_hit_without_increasing_candidate_or_delivery_limits()
         result.candidates[2].decision,
         HistoryPackDecision::CandidateLimit
     );
+}
+
+#[test]
+fn hybrid_protects_distinct_sources_and_preserves_their_fused_order() {
+    let candidates = || {
+        vec![
+            member("consensus", "p", "both routes", Some(2), Some(20)),
+            member("duplicate", "first", "strong vector", None, Some(1)),
+            member("duplicate", "second", "same source", None, Some(2)),
+            member("lexical", "p", "exact flag", Some(1), None),
+            member("semantic", "p", "paraphrase", None, Some(3)),
+            member("weak", "p", "weak agreement", Some(3), Some(21)),
+        ]
+    };
+    let mut req = HistorySearch::new("test".into(), "query".into());
+    req.mode = HistorySearchMode::Hybrid;
+    req.limit = 4;
+    req.candidate_limit = 4;
+    let ids = |result: HistorySearchResult| {
+        result
+            .hits
+            .into_iter()
+            .map(|hit| hit.evidence.event_id)
+            .collect::<Vec<_>>()
+    };
+    let result = pack(&req, 42, candidates(), None);
+    assert_eq!(result.hits[0].evidence.event_id, "consensus");
+    assert_eq!(result.hits[1].evidence.part_id, "first");
+    assert_eq!(
+        result.candidates[4].decision,
+        HistoryPackDecision::CandidateLimit
+    );
+    assert_eq!(
+        ids(result),
+        ["consensus", "duplicate", "lexical", "semantic"]
+    );
+    req.vector_reserve = Some(0);
+    assert_eq!(
+        ids(pack(&req, 42, candidates(), None)),
+        ["consensus", "weak", "duplicate", "lexical"]
+    );
+    req.vector_reserve = Some(2);
+    assert_eq!(
+        ids(pack(&req, 42, candidates(), None)),
+        ["duplicate", "duplicate", "consensus", "weak"]
+    );
+}
+
+#[test]
+fn hybrid_protected_oversize_span_allows_a_shorter_fallback_from_the_same_event() {
+    let mut req = HistorySearch::new("test".into(), "needle".into());
+    req.mode = HistorySearchMode::Hybrid;
+    req.limit = 2;
+    req.max_bytes = "user: A\nuser: B".len();
+    let result = pack(
+        &req,
+        42,
+        vec![
+            member(
+                "lex",
+                "too-long",
+                "oversized primary passage",
+                Some(1),
+                Some(1),
+            ),
+            member("lex", "short", "A", None, Some(2)),
+            member("other", "p", "B", Some(2), None),
+        ],
+        None,
+    );
+    assert_eq!(result.context, "user: B\nuser: A");
+    assert_eq!(
+        result.candidates[0].decision,
+        HistoryPackDecision::ByteBudget
+    );
+}
+
+#[test]
+fn auto_reserve_is_hybrid_only_and_explicit_zero_round_trips() {
+    let omitted: HistorySearch = serde_json::from_value(serde_json::json!({
+        "scope": "s", "query": "q", "mode": "hybrid",
+    }))
+    .expect("default policy");
+    assert_eq!(omitted.vector_reserve, None);
+    let mut json = serde_json::to_value(&omitted).expect("request");
+    assert!(json.get("vector_reserve").is_none());
+    json["vector_reserve"] = 0.into();
+    let explicit: HistorySearch = serde_json::from_value(json).expect("explicit zero");
+    assert_eq!(explicit.vector_reserve, Some(0));
+    assert_eq!(
+        serde_json::to_value(&explicit).expect("request")["vector_reserve"],
+        0
+    );
+    for mode in [HistorySearchMode::Lexical, HistorySearchMode::Vector] {
+        let mut req = HistorySearch {
+            mode,
+            ..omitted.clone()
+        };
+        let candidates = || {
+            vec![
+                member("a", "1", "one", None, Some(1)),
+                member("a", "2", "two", None, Some(2)),
+                member("b", "p", "three", None, Some(3)),
+            ]
+        };
+        req.limit = 2;
+        assert_eq!(
+            pack(&req, 42, candidates(), None).hits[1].evidence.part_id,
+            "2"
+        );
+        req.vector_reserve = Some(0);
+        assert!(req.validate().is_ok());
+        req.vector_reserve = Some(1);
+        assert!(req.validate().is_err());
+    }
 }
 
 #[test]

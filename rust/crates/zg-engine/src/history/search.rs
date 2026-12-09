@@ -75,9 +75,10 @@ pub struct HistorySearch {
     pub candidate_limit: usize,
     #[serde(default = "default_budget")]
     pub max_bytes: usize,
-    /// Promote this many leading vector candidates ahead of the ordinary RRF order.
-    #[serde(default)]
-    pub vector_reserve: usize,
+    /// For hybrid searches, omit to protect leading sources from both routes.
+    /// An explicit count keeps the original vector-passage promotion (zero for plain RRF).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector_reserve: Option<usize>,
 }
 
 fn main_branch() -> String {
@@ -110,7 +111,7 @@ impl HistorySearch {
             limit: default_limit(),
             candidate_limit: default_candidates(),
             max_bytes: default_budget(),
-            vector_reserve: 0,
+            vector_reserve: None,
         }
     }
     fn validate(&self) -> EngineResult<()> {
@@ -133,9 +134,9 @@ impl HistorySearch {
                 "history search requires 1 <= limit <= candidate_limit <= 1000",
             ));
         }
-        if self.vector_reserve > self.limit
-            || (self.vector_reserve > 0 && self.mode != HistorySearchMode::Hybrid)
-        {
+        if self.vector_reserve.is_some_and(|count| {
+            count > self.limit || (count > 0 && self.mode != HistorySearchMode::Hybrid)
+        }) {
             return Err(EngineError::invalid_argument(
                 "vector_reserve requires hybrid search and cannot exceed limit",
             ));
@@ -362,6 +363,49 @@ pub(crate) async fn search(
     Ok(result)
 }
 
+/// Choose one passage per source before allowing another passage to consume a slot.
+/// Keep the exact lexical leader, leading distinct vector sources, then fill from RRF.
+/// Membership changes here; RRF still orders the selected passages during packing.
+fn hybrid_source_seeds(ranked: &[Member], limit: usize) -> BTreeSet<usize> {
+    let mut primary = BTreeSet::new();
+    let mut sources = BTreeSet::new();
+    let source = |i: usize| {
+        let evidence = &ranked[i].evidence;
+        (&evidence.event_id, evidence.revision)
+    };
+    if let Some(i) = ranked
+        .iter()
+        .position(|m| m.lexical.as_ref().is_some_and(|s| s.rank == 1))
+    {
+        sources.insert(source(i));
+        primary.insert(i);
+    }
+    let mut vectors: Vec<_> = ranked
+        .iter()
+        .enumerate()
+        .filter_map(|(i, member)| member.vector.as_ref().map(|score| (score.rank, i)))
+        .collect();
+    vectors.sort_unstable();
+    let mut vector_sources = BTreeSet::new();
+    for (_, i) in vectors {
+        if vector_sources.insert(source(i)) && sources.insert(source(i)) {
+            primary.insert(i);
+        }
+        if vector_sources.len() == limit / 2 {
+            break;
+        }
+    }
+    for i in 0..ranked.len() {
+        if primary.len() == limit {
+            break;
+        }
+        if sources.insert(source(i)) {
+            primary.insert(i);
+        }
+    }
+    primary
+}
+
 fn pack(
     request: &HistorySearch,
     snapshot: i64,
@@ -374,14 +418,19 @@ fn pack(
                 .cmp(&(&b.evidence.event_id, &b.evidence.part_id))
         })
     });
+    let primary = (request.mode == HistorySearchMode::Hybrid
+        && request.vector_reserve.is_none()
+        && request.limit >= 2)
+        .then(|| hybrid_source_seeds(&members, request.limit));
     let mut ordered: Vec<_> = members.into_iter().enumerate().collect();
-    ordered.sort_by_key(|(rrf, member)| {
-        let protected = member
-            .vector
-            .as_ref()
-            .filter(|v| v.rank <= request.vector_reserve);
-        (protected.is_none(), protected.map_or(*rrf, |v| v.rank))
-    });
+    if let Some(seeds) = primary {
+        ordered.sort_by_key(|(rrf, _)| !seeds.contains(rrf));
+    } else if let Some(reserve) = request.vector_reserve.filter(|count| *count > 0) {
+        ordered.sort_by_key(|(rrf, member)| {
+            let protected = member.vector.as_ref().filter(|v| v.rank <= reserve);
+            (protected.is_none(), protected.map_or(*rrf, |v| v.rank))
+        });
+    }
     let mut hits = Vec::new();
     let mut context = String::new();
     let mut candidates = Vec::new();
