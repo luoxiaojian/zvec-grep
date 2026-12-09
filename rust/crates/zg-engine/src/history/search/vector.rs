@@ -1,6 +1,7 @@
 //! Model selection, profile-specific passage caching and exact vector retrieval.
 use std::{collections::BTreeSet, path::Path};
 
+use super::related;
 use super::{HistorySearch, HistoryVectorProjection, HistoryVectorTrace, Member, passages::ranges};
 use crate::{
     EngineError, EngineResult,
@@ -93,12 +94,12 @@ pub(super) async fn vector_candidates(
     model: &ModelRuntimeLease,
     visible: Vec<HistoryMessage>,
     passage_budget: usize,
-) -> EngineResult<(Vec<(Member, f64)>, HistoryVectorTrace)> {
+) -> EngineResult<(Vec<(Member, f64)>, Vec<Member>, HistoryVectorTrace)> {
     let mut parts = Vec::new();
-    for msg in visible {
+    for msg in &visible {
         for part in &msg.parts {
             if !part.text.trim().is_empty() {
-                parts.push(Member::from_message(&msg, &part.part_id)?);
+                parts.push(Member::from_message(msg, &part.part_id)?);
             }
         }
     }
@@ -106,6 +107,7 @@ pub(super) async fn vector_candidates(
         model: model.info().model().reference(),
         profile: vector_profile(model, request.vector_projection)?,
         projection: request.vector_projection,
+        related: None,
         visible_parts: parts.len(),
         cached_parts: 0,
         embedded_parts: 0,
@@ -114,7 +116,7 @@ pub(super) async fn vector_candidates(
         embedded_passages: 0,
     };
     if parts.is_empty() {
-        return Ok((Vec::new(), trace));
+        return Ok((Vec::new(), Vec::new(), trace));
     }
     model
         .prepare(EmbeddingPrepareOptions::default(), None)
@@ -171,7 +173,23 @@ pub(super) async fn vector_candidates(
         });
         scored.truncate(request.candidate_limit);
     }
-    Ok((scored, trace))
+    let partners = if request.related_turns {
+        let (members, aux) = related::rank(
+            store,
+            request,
+            &visible,
+            model,
+            query,
+            passage_budget,
+            &trace.profile,
+        )
+        .await?;
+        trace.related = Some(aux);
+        members
+    } else {
+        Vec::new()
+    };
+    Ok((scored, partners, trace))
 }
 
 #[allow(clippy::too_many_arguments)]

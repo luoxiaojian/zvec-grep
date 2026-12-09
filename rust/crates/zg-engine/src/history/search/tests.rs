@@ -29,6 +29,7 @@ fn member(
         text: text.into(),
         lexical: lexical.map(score),
         vector: vector.map(score),
+        related: None,
     }
 }
 

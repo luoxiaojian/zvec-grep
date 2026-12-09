@@ -571,6 +571,17 @@ impl Batch<'_> {
             eq("kind", "lexical"),
             eq("kind", "vector")
         );
+        // Both endpoints own a derived embedding, including when erased at an old snapshot.
+        let related_filter = format!(
+            "{} AND {} AND ({} OR {})",
+            eq("scope", scope),
+            eq("kind", "related_vector"),
+            eq("event", event),
+            eq("reply_to", event)
+        );
+        for row in self.db.query_meta(&related_filter)? {
+            self.deletes.insert(row.id);
+        }
         for row in self.db.query_meta(&filter)? {
             self.deletes.insert(row.id);
         }

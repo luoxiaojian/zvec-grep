@@ -1,5 +1,6 @@
 //! Snapshot-scoped history retrieval. Each output span corresponds to a single source part.
 mod passages;
+mod related;
 
 mod vector;
 
@@ -16,6 +17,7 @@ use super::{
 };
 use crate::{EngineError, EngineResult, models::ModelRuntimeManager};
 use passages::{MAX_PASSAGE_BYTES, lexical_span};
+pub use related::{HistoryRelatedScore, HistoryRelatedTrace, TurnRelation};
 use vector::{history_model, vector_candidates};
 
 type PartKey = (String, i64, String);
@@ -53,6 +55,9 @@ impl HistoryVectorProjection {
 pub struct HistorySearch {
     #[serde(default)]
     pub vector_projection: HistoryVectorProjection,
+    /// Also rank compact related turns and return their original source references.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub related_turns: bool,
     pub scope: String,
     #[serde(default = "main_branch")]
     pub branch: String,
@@ -107,6 +112,7 @@ impl HistorySearch {
             mode: HistorySearchMode::default(),
             vector_projection: HistoryVectorProjection::default(),
             embedding: None,
+            related_turns: false,
             allow_remote_history: false,
             limit: default_limit(),
             candidate_limit: default_candidates(),
@@ -116,6 +122,11 @@ impl HistorySearch {
     }
     fn validate(&self) -> EngineResult<()> {
         self.filter.validate()?;
+        if self.related_turns && self.mode == HistorySearchMode::Lexical {
+            return Err(EngineError::invalid_argument(
+                "related_turns requires vector or hybrid search",
+            ));
+        }
         if self
             .min_seq
             .is_some_and(|min| min < 0 || self.as_of_seq.is_some_and(|cutoff| cutoff < min))
@@ -165,6 +176,8 @@ pub struct HistoryCandidateTrace {
     pub evidence: EvidenceRef,
     pub lexical: Option<HistoryRouteScore>,
     pub vector: Option<HistoryRouteScore>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related: Option<HistoryRelatedScore>,
     pub fusion_score: f64,
     pub fusion_rank: usize,
     pub packing_rank: usize,
@@ -186,6 +199,8 @@ pub struct HistoryVectorTrace {
     pub projection: HistoryVectorProjection,
     pub model: String,
     pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related: Option<HistoryRelatedTrace>,
     pub visible_parts: usize,
     pub cached_parts: usize,
     pub embedded_parts: usize,
@@ -221,6 +236,7 @@ struct Member {
     text: String,
     lexical: Option<HistoryRouteScore>,
     vector: Option<HistoryRouteScore>,
+    related: Option<HistoryRelatedScore>,
 }
 
 impl Member {
@@ -249,6 +265,7 @@ impl Member {
             text: part.text.clone(),
             lexical: None,
             vector: None,
+            related: None,
         })
     }
 
@@ -261,14 +278,17 @@ impl Member {
     }
 
     fn fusion(&self) -> f64 {
-        [&self.lexical, &self.vector]
-            .into_iter()
-            .flatten()
-            .map(|route| {
-                1.0 / (60.0
-                    + f64::from(u32::try_from(route.rank).expect("candidate_limit is bounded")))
-            })
-            .sum()
+        [
+            self.lexical.as_ref().map(|s| s.rank),
+            self.vector.as_ref().map(|s| s.rank),
+            self.related.as_ref().map(|s| s.rank),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|rank| {
+            1.0 / (60.0 + f64::from(u32::try_from(rank).expect("candidate_limit is bounded")))
+        })
+        .sum()
     }
 
     fn key(&self) -> PartKey {
@@ -327,7 +347,7 @@ pub(crate) async fn search(
     let vector = if let Some(model) = model {
         let visible =
             store.messages_filtered(&request.scope, &request.branch, snapshot, &request.filter)?;
-        let (scored, trace) =
+        let (scored, partners, trace) =
             vector_candidates(store, request, &model, visible, passage_budget).await?;
         for (i, (mut member, score)) in scored.into_iter().take(request.candidate_limit).enumerate()
         {
@@ -340,6 +360,9 @@ pub(crate) async fn search(
                 members.insert(key, member);
             }
         }
+        if request.related_turns {
+            members = related::attach_votes(members, partners);
+        }
         Some(trace)
     } else {
         None
@@ -350,10 +373,16 @@ pub(crate) async fn search(
     let revisions: Vec<_> = result
         .candidates
         .iter()
-        .map(|candidate| {
-            (
+        .flat_map(|candidate| {
+            std::iter::once((
                 candidate.evidence.event_id.clone(),
                 candidate.evidence.revision,
+            ))
+            .chain(
+                candidate
+                    .related
+                    .as_ref()
+                    .map(|r| (r.partner.clone(), r.partner_revision)),
             )
         })
         .collect::<BTreeSet<_>>()
@@ -464,6 +493,7 @@ fn pack(
             evidence: member.evidence,
             lexical: member.lexical,
             vector: member.vector,
+            related: member.related,
             fusion_score,
             fusion_rank: rrf + 1,
             packing_rank: position + 1,

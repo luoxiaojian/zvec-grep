@@ -46,6 +46,7 @@ impl Member {
             text: self.text[range.clone()].into(),
             lexical: None,
             vector: None,
+            related: None,
         }
     }
 }

@@ -47,6 +47,9 @@ pub(super) enum SearchMode {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SearchInput {
+    /// Use short related turns as additional search keys; evidence points to original messages.
+    #[serde(default)]
+    pub related_turns: bool,
     pub query: String,
     /// Hybrid uses the local Potion model. Lexical only uses the local term index.
     pub mode: Option<SearchMode>,
@@ -89,6 +92,7 @@ impl ZvecGrepMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let binding = self.history_binding()?;
         let mut search = HistorySearch::new(binding.scope.clone(), input.query);
+        search.related_turns = input.related_turns;
         search.branch.clone_from(&binding.branch);
         search.mode = match input.mode.unwrap_or(SearchMode::Hybrid) {
             SearchMode::Hybrid => HistorySearchMode::Hybrid,
