@@ -117,6 +117,7 @@ fn parse_cli() -> (Cli, Option<String>) {
     (cli, warning)
 }
 
+mod history;
 mod standalone;
 
 fn run() -> Result<ExitCode, Box<dyn Error>> {
@@ -272,6 +273,9 @@ fn may_initialize_metal(plan: &CliPlan) -> bool {
         CliPlan::Index {
             mode, operation, ..
         } => *mode != ClientMode::Server && matches!(operation, IndexOperation::Build(_)),
+        CliPlan::History { action, mode, .. } => {
+            *mode != ClientMode::Server && *action == zg_cli::HistoryAction::Search
+        }
         // A launcher or stdio bridge starts a separate server-run process.
         CliPlan::Server(ServerPlan::Run(_)) => true,
         CliPlan::Server(
@@ -350,6 +354,12 @@ async fn execute_plan(plan: CliPlan) -> Result<ExitCode, Box<dyn Error>> {
             check_ready,
             output,
         } => execute_status(mode, home.as_deref(), request, check_ready, output).await,
+        CliPlan::History {
+            action,
+            root,
+            mode,
+            home,
+        } => history::execute(action, root, mode, home).await,
         CliPlan::Config(args) => execute_config(args),
         CliPlan::Auth(args) => {
             let root = args

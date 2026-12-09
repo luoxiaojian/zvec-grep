@@ -139,3 +139,128 @@ python bench.py compare lme --version v1 --cachly
   native hits, selected files, build and total seconds. First search includes
   lazy indexing. Every zg query includes CLI startup. Keep the artifacts
   private and outside Git.
+
+## Frozen history diagnostics
+
+From this directory, replay the archived Qwen hybrid routes and Potion paired
+blocks without calling a model:
+
+```sh
+.venv/bin/python history_ablation.py --out artifacts/history-ablation-v2
+```
+
+Choose an unused output path. Inputs are the 2026-12-09 private
+`artifacts/qwen-v4-gpt-r2/retrieval/`, `artifacts/context-history-study/native-probe/paired-turns/`
+and cached `artifacts/tiktoken/`. The replay checks archived native ranks and
+reproduces the original returned text before testing a ten-slot vector reserve
+and two ways of packing group members. Each comparison holds the per-question
+token cap fixed. The report counts any/all annotated source messages among
+returned messages for questions with fully mapped evidence. Qwen covers both
+suites. Potion's paired LongMemEval subset covers the fixed first 12 questions.
+The additional bicycle case is shown separately. Open `results.html` in the new
+run directory for the results, per-question traces and input/output checksums.
+
+## Live native history diagnostics
+
+Build a Rust binary with the history interface and prepare the pinned datasets
+and local Potion model. From this directory run:
+
+```sh
+.venv/bin/python history_probe.py --zg ../../rust/target/debug/zg --output artifacts/my-native-history
+.venv/bin/python history_live_compare.py --run artifacts/my-native-history --output artifacts/my-native-matched
+```
+
+The first command streams ordered source events into fresh workspaces and
+queries native hybrid search with vector reserves of 0 and 10. It uses the
+first 12 LongMemEval questions, bicycle case 76 separately, and the first five
+eligible-category questions from each LoCoMo conversation. Use `--all` for both
+full suites or `--vector-projection attributed` to test timestamp and speaker
+in the vector input. The JSON manifests identify the binary, data and budgets.
+The gzipped receipts preserve writes, search responses and scoring. Source IDs
+that encode evidence and upstream image-search hints stay in the evaluator's
+separate source map.
+
+The second command also needs the matching `mini-gpt-r1` baseline analysis and
+native receipts, the frozen Qwen corpus files and cached cl100k tokenizer under
+`artifacts/`. It repacks each arm's actual returned rows at the original Potion
+question's token budget, up to 20 distinct source messages. The summary reports
+both event hits and delivery of every text/caption byte of the annotated events.
+The matched report also simulates grouping returned spans and reading an entire
+hit event from the recorded source when it fits. Open `results.html` for the
+measured and simulated arms. Both commands require unused output paths and
+run without answer or judge calls.
+
+To measure the actual native context tool on those returned references, run:
+
+```sh
+.venv/bin/python history_context_probe.py --zg ../../rust/target/debug/zg \
+  --run artifacts/my-native-history --matched artifacts/my-native-matched \
+  --output artifacts/my-native-context
+```
+
+This probe uses verified copies of the source databases. Its `results.html`
+compares the context response at 24,576 bytes with the same response repacked
+at the original per-question token cap. The full JSONL trace retains each
+request, response, source span, packing decision and measurement. Context
+assembly reads local records without invoking an embedding, answer or judge API.
+
+## Answer and judge a native history run
+
+Use the native probe with `--all` to produce the full receipt set first. Import
+one reserve and one delivery mode into a new `zg-history` result arm. From this
+directory, for example:
+
+```sh
+.venv/bin/python bench.py import-history locomo --run artifacts/my-full-history \
+  --reserve 10 --delivery search --version history-v1
+```
+
+For actual `context` output, use `--delivery context --context-run
+artifacts/my-full-context` with the same search run. Substitute `lme` to import
+LongMemEval. The importer checks source hashes, question order and occurrence,
+returned text and evidence spans. It rejects sample runs and existing result
+paths. The step-2 payload uses Omni's standard conversational wrappers. No model
+call is made during import. A subsequent answer command **uses API quota**:
+
+```sh
+.venv/bin/python bench.py answer locomo zg-history --version history-v1
+```
+
+The answer runner accepts the new result label in a private copy of the pinned
+scripts and executes the usual steps 3–6. When baseline arms use the same
+version and model settings, use `bench.py compare locomo --version history-v1
+--history` to include the native arm. Run `.venv/bin/python -m unittest
+test_history_import` for the offline format and integrity checks.
+
+## Filtered LoCoMo latency replay
+
+This retrieval-only benchmark measures one frozen direct-mode hybrid request from
+conversation 0 of the pinned LoCoMo10 snapshot. It filters 419 revisions by
+session, role and speaker. Nine events match and return ten parts, including a
+caption. The bundle contains the complete scope, cached Potion vectors,
+request, frozen response and both storage formats. See the dataset attribution
+above and the source, binary and model hashes in `fixture/manifest.json`.
+
+Unpack `artifacts/filter-perf-release-v1/zg-filter-q07-macos-arm64.tar.gz`
+and run the following inside the extracted directory on Apple Silicon macOS
+with Python 3.9 or later. The included executables and model run offline.
+
+```sh
+python3 run.py --mode cli --historical --output historical-run
+python3 run.py --mode all --repeats 12 --native-repeats 60 --output paired-run
+```
+
+The historical schedule primes the caches with three unfiltered pairs and then
+measures three filtered pairs. The longer replay primes with two filtered pairs
+and alternates execution order. Every measured CLI request starts a new process.
+All samples count, including outliers. The runner saves each response and checks
+hits, candidate order, context and cache counts. A failed check stops the run.
+The separate release-mode scalar benchmark times the same nine event/revision
+keys through SQLite and the zvec SDK with the handle held or reopened. Sample
+files include the raw times, medians and nearest-rank P95s.
+
+The [runner](filter-perf/run.py), [fixture extractor](filter-perf/extract_fixture.py)
+and [native source](filter-perf/native/src/main.rs) also run from this checkout.
+Pass `--bundle artifacts/filter-perf-bundle-v1` to the runner from this suite
+directory. The local report and stage traces are in that bundle's `report.html`
+and `results/`. Runs create new output directories and use scratch copies.

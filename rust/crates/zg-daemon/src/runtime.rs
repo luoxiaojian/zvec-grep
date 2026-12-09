@@ -128,6 +128,12 @@ pub(crate) async fn run_server(
         .route("/healthz", get(health))
         .route("/control/shutdown", post(request_shutdown))
         .route("/admin/execute", post(execute_command))
+        .route(
+            "/admin/history",
+            post(execute_history).layer(axum::extract::DefaultBodyLimit::max(
+                zg_engine::history::MAX_HISTORY_REQUEST_BYTES,
+            )),
+        )
         .route("/admin/index", post(stream_index))
         .nest_service("/mcp", mcp_service)
         .layer(axum::middleware::from_fn_with_state(
@@ -281,6 +287,19 @@ async fn stream_index(
         .into_response()
 }
 
+async fn execute_history(
+    state: State<ControlState>,
+    headers: HeaderMap,
+    Json(options): Json<zg_engine::history::HistoryOptions>,
+) -> (StatusCode, Json<ExecutionResult>) {
+    Box::pin(execute_command(
+        state,
+        headers,
+        Json(DaemonCommand::History(options)),
+    ))
+    .await
+}
+
 async fn execute_command(
     State(state): State<ControlState>,
     headers: HeaderMap,
@@ -298,6 +317,13 @@ async fn execute_command(
         );
     }
     let result = match command {
+        DaemonCommand::History(options) => engine_execution(
+            state
+                .engine
+                .history(options)
+                .await
+                .map(DaemonReply::History),
+        ),
         DaemonCommand::IndexSetup(options) => engine_execution(
             state
                 .engine

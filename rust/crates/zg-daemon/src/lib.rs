@@ -210,6 +210,11 @@ pub async fn execute_command(
     home: &std::path::Path,
     command: zg_daemon_protocol::DaemonCommand,
 ) -> Result<zg_daemon_protocol::DaemonReply, DaemonError> {
+    if let zg_daemon_protocol::DaemonCommand::History(options) = &command {
+        let body = serde_json::to_vec(options)?;
+        zg_engine::history::check_request_bytes(body.len())?;
+        return execute_body(&admin_url(home, "history").await?, body).await;
+    }
     let url = admin_url(home, "execute").await?;
     if let zg_daemon_protocol::DaemonCommand::Index(request)
     | zg_daemon_protocol::DaemonCommand::IndexAuthorization(request) = &command
@@ -223,7 +228,13 @@ async fn execute_at(
     url: &str,
     command: &zg_daemon_protocol::DaemonCommand,
 ) -> Result<zg_daemon_protocol::DaemonReply, DaemonError> {
-    let body = serde_json::to_vec(command)?;
+    execute_body(url, serde_json::to_vec(command)?).await
+}
+
+async fn execute_body(
+    url: &str,
+    body: Vec<u8>,
+) -> Result<zg_daemon_protocol::DaemonReply, DaemonError> {
     let reply = http_client::post_json(url, body).await?;
     match serde_json::from_slice::<zg_daemon_protocol::ExecutionResult>(&reply)? {
         zg_daemon_protocol::ExecutionResult::Success(reply) => Ok(reply),

@@ -834,7 +834,7 @@ fn acquire_index_models(
     clippy::too_many_lines,
     reason = "Keep model resolution, saved configuration, and consent in execution order"
 )]
-fn acquire_model(
+pub(crate) fn acquire_model(
     models: &ModelRuntimeManager,
     existing: Option<&Workspace>,
     options: &IndexOptions,

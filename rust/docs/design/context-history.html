@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>zg 的会话历史与长期记忆设计</title>
+<style>
+:root{color-scheme:light;--ink:#192e34;--muted:#4d6268;--line:#c6d5d3;--teal:#08635c;--wash:#eaf4f1;--paper:#fffefa}
+*{box-sizing:border-box}html{scroll-padding:1rem}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.75 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow-wrap:anywhere}
+main,header,nav,footer{max-width:1010px;margin:auto;padding:0 clamp(16px,4vw,58px)}
+header{padding-top:clamp(32px,6vw,74px);padding-bottom:20px}h1,h2,h3,h4{line-height:1.35;text-wrap:pretty}h1{font-size:clamp(1.85rem,5.2vw,3.25rem);margin:.25em 0}h2{font-size:clamp(1.45rem,3.7vw,2rem);margin:0 0 .65em}h3{font-size:1.18rem;margin:1.45em 0 .45em}p{margin:.6em 0}a{color:#075e62;text-underline-offset:.18em}a:focus-visible,summary:focus-visible{outline:3px solid #b46616;outline-offset:3px}.meta,.small,footer{color:var(--muted);font-size:.88rem}.lead{font-size:1.15rem;max-width:46em}.nav{display:flex;gap:.35em 1.15em;flex-wrap:wrap;border-block:1px solid var(--line);padding:.8em 0}.nav a{font-weight:600}section{padding:2.1em 0 .1em}section+section{margin-top:1em;border-top:1px solid var(--line)}
+.note{padding:.7em 1em;border-left:4px solid var(--teal);background:var(--wash);margin:1em 0}.links{font-size:.88em;color:var(--muted);line-height:1.7}.links a{margin-right:.7em}.stack{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7em;margin:.8em 0}.pane{border:1px solid var(--line);padding:.8em 1em;border-radius:.3em;background:#fff}.pane h3{margin:.1em 0 .4em}.pane p{margin:.3em 0}ul,ol{padding-left:1.45em}li{margin:.4em 0}table{width:100%;border-collapse:collapse;font-size:.94em}thead{text-align:left;color:var(--teal);background:var(--wash)}th,td{padding:.6em .7em;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}tbody th{font-weight:650}code,pre{font: .90em/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}code{background:#edf3f2;border-radius:3px;padding:.05em .25em}pre{background:#edf3f2;padding:.8em 1em;white-space:pre-wrap;border-radius:.3em;overflow-wrap:anywhere}details{border-top:1px solid var(--line);padding:.75em 0}summary{cursor:pointer;color:var(--teal);font-weight:680}details p{margin:.45em 0}.refs{margin:1em 0}.refs h3{margin:1.3em 0 .4em}footer{border-top:1px solid var(--line);margin-top:2em;padding-top:1em;padding-bottom:2em}
+@media(max-width:630px){.stack{grid-template-columns:1fr}table.resp thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}table.resp,table.resp tbody,table.resp tr,table.resp td,table.resp th{display:block}table.resp tr{border-top:1px solid var(--line);padding:.45em 0}table.resp tr>*{border:0;padding:.14em .4em}table.resp td[data-label]::before{content:attr(data-label) "　";font-weight:600;color:var(--teal)}.nav{gap:.3em .8em}}
+@media print{body{font-size:10.5pt;background:white}header,main,footer{max-width:none;padding-inline:0}nav{display:none}section{padding-top:.8em}h2,h3,summary{break-after:avoid}.pane,tr{break-inside:avoid}details::details-content{display:block;content-visibility:visible}}
+</style></head>
+<body>
+<header>
+<div class="meta">zvec-grep · 架构设计提案 · 2026 年 12 月 9 日</div>
+<h1>zg 应该怎样维护不断增长的会话历史？</h1>
+<p class="lead">建议给 zg 增加原生 <code>history</code> 数据源。用稳定的事件标识和修订保存宿主交付的原话，支持重建各类索引。搜索可以借助相邻轮次、事实和摘要，但返回给模型的每段证据都能定位到当时有权读取的原文。</p>
+<p>优先验证刚写入的消息能否查到、更正后的旧结论是否仍会出现，以及候选中的关键原句能否在预算内送到模型。图、反思和长期画像的投入，由这些基线留下的失败类型决定。</p>
+</header>
+<nav aria-label="目录"><div class="nav"><a href="#findings">本机证据</a><a href="#choices">竞品取舍</a><a href="#model">数据与时间</a><a href="#lifecycle">更新与删除</a><a href="#query">检索与工具</a><a href="#plan">实施与验收</a><a href="#research">一手资料</a></div></nav>
+<main>
+<section id="findings">
+<h2>从两种不同的丢证据开始</h2>
+<h3>候选里有头盔，融合排名把它排出了前二十</h3>
+<p>自行车开支题要求把同一期间的多笔支出加总。固定原题和原生 zg + Qwen 的 495 个片段，纯向量能在第 <strong>9</strong> 名找到包含 Bell Zephyr 头盔价格 <strong>$120</strong> 的原话。词法通道把它排在第 120 名，融合后第 <strong>28</strong> 名，前二十没有这句话。车链和车灯的原话同时在纯向量第 2、融合第 11。即使入库无损，候选合并仍能让模型缺少一笔支出。还要区分“再次提到车灯”和“又买了一件车灯”，保留两条发言，不能仅按相同金额判成同一次购买。</p>
+<p>正式答题回执也显示了这个差异。zg + Qwen 答了 <strong>$65</strong>。本机公开版 Cachly 的候选中，头盔经重排到第 13，按时间整理后列在实际返回的第 17 条。答题请求里有一次 $120、一次 $25 和两次 $40 的叙述，模型把车灯计一次，答 <strong>$185</strong>。这道题同时涉及召回、排序、预算和计算，适合用来检查各阶段有没有保住同一笔支出。</p>
+<p class="links"><a href="../../../benchmarks/session-memory/artifacts/cachly-live/analysis/mini-cachly-r1/lme-scores.jsonl">Cachly 逐题记录（lme:76）</a><a href="../../../benchmarks/session-memory/artifacts/qwen-v4-gpt-r2/analysis/lme-paired.jsonl">Qwen 正式对照（lme:76）</a><a href="../../../benchmarks/session-memory/artifacts/omni/results/lme/cachly-mini-cachly-r1/local/llm/details/11a4e5b3834f43968430a32d7225bd0b.json.gz">Cachly 该题请求与响应</a></p>
+<p class="links"><a href="../../../benchmarks/session-memory/artifacts/report-work/qwen-bike/qwen-bike.html">自行车题各通道路由与原文</a><a href="../../../benchmarks/session-memory/artifacts/report-work/qwen-bike/native-20261209T060014Z-2clpsacb/hybrid-evidence.json">Qwen 混合检索排名</a></p>
+<h3>候选里有答案，整块打包让模型读不到</h3>
+<p>在原生 zg + Potion 的 LoCoMo 对照里，查询、混合检索设置和每题预算固定。在单条消息索引与短相邻问答配对索引之间切换，最多取前 20 块，最终最多交付 20 条源消息。1,540 题中，1,527 题的标注可完整映射到源消息。下表计命中题数。“全齐”指该题所有标注消息都出现。</p>
+<table class="resp"><thead><tr><th>交付阶段</th><th>任一证据 / 1,527</th><th>全部证据 / 1,527</th></tr></thead><tbody>
+<tr><th>单条索引，预算内交付</th><td data-label="任一">1,087</td><td data-label="全齐">887（58.09%）</td></tr>
+<tr><th>配对索引，前 20 个候选块展开</th><td data-label="任一">1,234</td><td data-label="全齐">1,017（尚未限制交付量）</td></tr>
+<tr><th>配对索引，预算内整块交付</th><td data-label="任一">1,107</td><td data-label="全齐">914（59.86%）</td></tr></tbody></table>
+<p>配对后全齐净增 27 题，包含 116 题改善和 89 题退步。按题型，单跳净增 44，多跳、时间和开放题分别减少 8、7、2。在原来有命中、配对后完全丢失的 105 题中，<strong>70 题</strong>的配对候选里仍有证据，另 35 题要回到召回层排查。对其中 17 题，在首次命中位置单独交付丢失的证据成员即可放入预算。例如骑马题，整块加入后为 970 tokens，超过 917 的上限，仅取关键成员时为 911。这个反事实用于定位浪费，真实打包器不能看 gold 选成员。</p>
+<p class="note"><strong>设计优先级。</strong> 保留独立消息索引和成员级读取，同时允许相邻问答提供检索线索。第一项效果试验应冻结候选、改变打包，再冻结打包、改变候选。上表是证据覆盖。这些变化对最终答题正确率的影响尚待验证。</p>
+<p class="links"><a href="../../../benchmarks/session-memory/artifacts/context-history-study/design.html">上轮可行性报告</a><a href="../../../benchmarks/session-memory/artifacts/context-history-study/native-diagnosis.json">逐阶段诊断汇总</a><a href="../../../benchmarks/session-memory/artifacts/context-history-study/study-run.json">版本、运行边界与命令</a></p>
+</section>
+<section id="choices">
+<h2>从哪些系统借鉴什么</h2>
+<p>按决策选来源。LangGraph、Letta 和 Mem0 有公开实现可查。Claude 和 AWS 有面向真实接入方的接口契约。Graphiti 与 Hindsight 帮助拆解时间和多路召回。论文则区分直接做会话记忆实验的工作与在文档问答、模拟环境验证的方法。Cachly 仍用来逐题复盘我们实际捕获的查询和返回。各系统公开成绩的语料、模型、私有组件和预算不同。</p>
+<p class="note"><strong>开源关注度快照</strong>　北京时间 2026-12-09 17:34 核对项目官方仓库。GitHub stars 可帮助判断工程生态的关注度。采用规模、工程质量与本题召回效果需要各自的证据。Letta 数字属于原主仓，Cachly 数字属于本机所用服务仓。<br><a href="https://github.com/mem0ai/mem0">Mem0 70,251</a> · <a href="https://github.com/hindsightai/hindsight">Hindsight 66,909</a> · <a href="https://github.com/langchain-ai/langgraph">LangGraph 46,039</a> · <a href="https://github.com/getzep/graphiti">Graphiti 33,416</a> · <a href="https://github.com/letta-ai/letta">Letta 25,688</a> · <a href="https://github.com/cachly-dev/cachly-mcp">Cachly MCP 2</a></p>
+<table class="resp"><thead><tr><th>长期决策</th><th>已有实现或研究</th><th>zg 的选择</th></tr></thead><tbody>
+<tr><th>会话恢复与用户记忆</th><td data-label="参考">LangGraph 的线程 checkpoint 与跨线程 Store。Letta 的会话记录和可修订记忆文件。</td><td data-label="决策">宿主管执行状态。zg 记录会话、分支、证据和查询快照。仅在宿主显式授权时搜索跨会话范围。<a href="#eng">工程来源</a></td></tr>
+<tr><th>持续写入与后台整理</th><td data-label="参考">AWS 的短期事件、异步长期记录。LightMem 的后台合并。Mem0 的事实抽取。</td><td data-label="决策">先提交原始事件，再按策略版本派生视图。把原文到派生项的依赖及消费进度持久化，支持重试、回填和撤回。<a href="#eng">产品</a> · <a href="#academic">论文</a></td></tr>
+<tr><th>给模型多少历史</th><td data-label="参考">Claude 的窗口编辑和摘要压缩。Letta 的常驻与按需读取。Lost in the Middle 的证据位置对照。</td><td data-label="决策">每次工具返回记录原文范围、排序和 tokens。接入宿主回执后，固定入模证据做位置实验。缩短工作窗口后，保留按事件回查的能力。<a href="#eng">产品</a> · <a href="#academic">论文</a></td></tr>
+<tr><th>检索键与返回值</th><td data-label="参考">LongMemEval-M 表 3，同以原轮为值，原文、仅事实、原文加事实作键的 Recall@5 分别为 58.2%、53.0%、64.4%。</td><td data-label="决策">优先试便宜的说话人、相邻问句、时间和工具名字段，再试事实扩展键。命中时回读原话。用 zg 的同预算指标复核。<a href="https://arxiv.org/html/2410.10813">论文表 3</a></td></tr>
+<tr><th>过期、遗忘与纠错</th><td data-label="参考">Zep 区分记录时间与事实有效时间。MemoryBank 探索记忆衰减。Mem0 实现展示审计副本的生命周期。</td><td data-label="决策">保留更正前后两次陈述。偏好可随时间排序，查旧账时保留低频旧证据。明确区分撤回展示、过期和彻底删除。<a href="https://help.getzep.com/v4/facts">Zep 的四种时间</a></td></tr>
+<tr><th>图、主题和多路召回</th><td data-label="参考">Hindsight 的多路检索、RAPTOR 的摘要树、HippoRAG 的图遍历，用不同方式扩展候选。</td><td data-label="决策">从独立的关键词、向量和时间路径起步，记录每路新增证据和融合损失。只有剩余失败涉及主题跨度或关系跳转，才试相应的派生视图。<a href="#extensions">图与多路检索来源</a></td></tr>
+</tbody></table>
+</section>
+<section id="model">
+<h2>四类数据，各有写入者和寿命</h2>
+<div class="stack">
+<div class="pane"><h3>① 原始会话事件</h3><p>由宿主写入，保存它实际交付的用户、助手、工具与附件内容。稳定 ID 区分事件与重复导入。编辑增加修订，保留期和授权决定是否仍可回读。</p></div>
+<div class="pane"><h3>② 检索索引与派生视图</h3><p>由索引器维护。消息词法与向量索引为基线。相邻问答、话题段、摘要、事实均记录成员及版本，可从原本重建。换 embedding 只新建该配置的索引。</p></div>
+<div class="pane"><h3>③ 每轮工作上下文</h3><p>宿主掌握完整提示和窗口上限，向 zg 分配检索正文预算。当前轮、必要指令、活跃工具结果及检索证据合成这一次请求。压缩时保存摘要所覆盖的源区间。</p></div>
+<div class="pane"><h3>④ 经确认的长期记忆</h3><p>用于跨会话复用规则、偏好或项目决定。记录所有者、适用范围、陈述者、证据和修订。由宿主策略或用户确认提升。模型生成的归纳保留其来源与推断标记。</p></div>
+</div>
+<h3>原生 history 数据源的最小合同</h3>
+<table class="resp"><thead><tr><th>实体</th><th>建议字段与约束</th></tr></thead><tbody>
+<tr><th>范围与会话</th><td><code>scope_id, thread_id, session_instance, source_session_id, branch_id, parent_branch, fork_seq</code>。宿主确定隔离边界。一次会话的发生实例拥有稳定身份。上轮在 LongMemEval 发现 13 个范围内重复上游会话 ID，同内容但日期不同。</td></tr>
+<tr><th>事件与修订</th><td><code>event_id, origin_key, revision, visible_seq, source_order, role, actor, reply_to, tool_call_id</code>。保存用户、人物、助手、工具的区别。同文字同时间的两次独立行为可以并存。显式关联调用和结果，宿主未给出的关系保持未知。</td></tr>
+<tr><th>内容部件</th><td><code>part_id, part_order, kind, media_type, payload_ref, digest, source_meta</code>。支持文字、caption、附件引用、工具参数与结果。原始载荷或引用按接入约定保存。保真范围以宿主实际交付为准。证据定位到修订、部件及解码后 UTF-8 半开字节区间。结构化 JSON 保留原字段，转义和重排不能破坏定位。</td></tr>
+<tr><th>时间</th><td><code>recorded_time</code> 留发言时间原值、时区、精度与来源，未知可空。<code>visible_seq</code> 表示 zg 何时知道。事实视图另记 <code>valid_from/to</code>、推断依据与不确定区间。查询传参照日期及其时区。仅有会话日期时标注“继承会话”，不能补造消息时分秒。</td></tr>
+<tr><th>索引单元和证据</th><td><code>view_id, kind, profile, generation, source_refs[], indexed_through_seq</code>。单条起步。配对、片段、事实或摘要共用可解析的源引用。跨策略去重按事件、修订、部件、重叠范围。字段、哈希、标注 ID 和整套 JSON 包装不会反复写进 embedding 正文。</td></tr>
+</tbody></table>
+<p>正文短则整条作为基础单元，长工具结果或长消息按段落、列表项、日志行等真实边界拆分，保留调用关联和原始偏移。日期、说话人等可作过滤、检索键或紧凑渲染。一次存储不等于只允许一种索引表示。对只包含引用的附件返回引用及可用 caption。上轮检查还原了 252,632 条源消息的允许字段与顺序，含 LoCoMo 的 1,226 个 caption。未验证远端图片字节或原 JSON 的空白排版。评测的题目、答案、证据标签及采集搜索词不能进入检索键。</p>
+<p class="links"><a href="../../../benchmarks/session-memory/artifacts/context-history-study/reference-schema.sql">上一轮可执行 SQLite 逻辑草案</a><a href="../../../benchmarks/session-memory/artifacts/context-history-study/fidelity.json">字段回读和语料统计</a></p>
+</section>
+<section id="lifecycle">
+<h2>每一轮写入之后会发生什么</h2>
+<ol>
+<li><strong>接收。</strong> 宿主在消息提交、工具调用完成、编辑、撤回或分叉时发送事件。只有日志可读时，用可持久化游标增量导入，记录宿主 ID 或持久映射，识别文件轮转与重放。流式 token 暂存，提交完成后一次生成正式修订。需要展示流式内容时显式标记草稿。重复的来源键和载荷返回原回执，同一键载荷不同要求显式修订。</li>
+<li><strong>提交。</strong> 当前实现以本机 zvec 标量集合保存事件、修订、索引投影和可见序号，宿主以提交回执确认结果。字段映射、快照过滤和旧库导入见<a href="context-history-implementation.html#scalars">原生存储说明</a>。长期设计另需持久化后台索引任务。大部件先写入耐久的按内容寻址文件，再提交引用。失败残留由回收器清理。编辑携带预期修订号，冲突返回当前修订。晚到的旧消息获得新的可见序号，保留原有发言时间。相同内容可共享物理字节，逻辑事件和引用次数独立。</li>
+<li><strong>增量更新。</strong> 对新增或修改的部件重做词法与向量项，按引用使旧修订及依赖它的视图失效。插入、改变说话人或拆分会话会改变两侧相邻关系，也要重算旧、新邻接。修改继承日期要传播到依赖该日期的视图。按连续处理完的序号推进各索引游标。策略或模型升级建新一代，旧代继续服务，通过回放与校验后原子切换。</li>
+<li><strong>写后即读。</strong> 回执返回 <code>visible_seq</code>。默认当前分支查询合并“已索引前缀”和“尚未索引的授权变更”，包括晚到事件、删改屏蔽。未索引的变更较少时逐条做词法筛查或按配置补嵌入，并在 trace 标明哪些路由已完备。调用方要求完整向量路由时，等待该路追平 <code>min_seq</code>。超时明确返回 <code>index_pending</code> 和游标，避免把不完整搜索误当成没有记忆。写入确认与全路语义检索就绪是两个可观测状态。</li>
+<li><strong>清理。</strong> 窗口压缩只改变当前请求的投递。更正保留历史修订。撤回或权限收紧在搜索、读取、缓存与快照回读时立即检查，后台再清索引。申请彻底删除时按来源找到派生文本、向量、缩略图、缓存与含正文的 trace，多来源摘要先屏蔽再以剩余授权来源重建。回执区分“已不可读”和“本机副本已清除”。备份按声明的保留期限淘汰，恢复前应用删除清单，不能从旧备份复活内容。</li>
+</ol>
+<p>索引进度按 <code>(scope, profile, generation, route)</code> 记录。工作进程崩溃后从已提交序号恢复，候选发布及缓存键带有策略版本与可见范围。早期版本用单写事务加可重试后台任务即可。direct 可以在调用期推进任务，server 可在后台推进。二者使用同一查询契约、等待策略、错误状态和证据 ID。当前工作区已有文件刷新与修订计数，history 需要自己的事件游标。</p>
+<h3>一个能写成验收测试的时序例子</h3>
+<p>假设同一授权分支中，用户先给出住址，后来自行更正搬家日期。发言日期由宿主记录，下面的“6 月 1 日”“6 月 3 日”来自原话，表示事实生效日期。</p>
+<table class="resp"><thead><tr><th>系统可见序号</th><th>当时写入或查询</th><th>期望</th></tr></thead><tbody>
+<tr><th>100 · 5 月 28 日</th><td data-label="写入">“我现在住杭州。”</td><td data-label="可见">保存原句与日期。时间精度为天。</td></tr>
+<tr><th>140 · 6 月 4 日</th><td data-label="写入">“我从 6 月 1 日起从杭州搬到了苏州。”</td><td data-label="查询">在快照 140 问“6 月 2 日我住哪”，依据当时已知证据回答苏州，引用本次发言。</td></tr>
+<tr><th>160 · 6 月 5 日</th><td data-label="写入">“更正一下，我一直住杭州，实际到 6 月 3 日才搬去苏州。”</td><td data-label="查询">同问 6 月 2 日，当前答杭州，引用更正。问 6 月 4 日则答苏州。显式回看快照 140，不能收到 160 的原文、摘要或后见推断。</td></tr>
+<tr><th>分支或删除</th><td data-label="动作">从 140 分叉，随后撤销对某源事件的访问。</td><td data-label="可见">分支继承到分叉点为止，新写入互相隔离。任何分支、历史快照、派生读取都服从当前授权和删除屏蔽。证据已清除时回放返回缺失标记。</td></tr></tbody></table>
+<h3>长历史的成本怎样控制</h3>
+<p>源事件按范围与会话组织，常用元数据和词法索引常驻。大工具产物、封存会话及旧索引代按需读取。向量按检索文本的哈希、提取器、模型版本、维度和构建配置识别，在授权范围内复用。被封存的年份仍能走时间和词法通道。向量尚未恢复时返回路由状态或等待。按保留策略回收无引用载荷和旧索引代，区分“已从索引移出”和“源事件已清除”。</p>
+<p>彻底删除回执列明覆盖的存储域。宿主日志、导出的评测包，以及外部 embedding 或答题服务收到的数据，各有保留契约。本机成功清除只确认本机可控制的副本。</p>
+<p>上述历史快照回答“当时能知道什么”。若当时的索引代已回收，可用截至该序号的授权修订重建并标记重建版本。若要复现当时的精确排名，需保留当时的候选回执、模型配置与生成代，或可验证的等价重建。清除源内容后只能重放允许保留的元信息。</p>
+</section>
+<section id="query">
+<h2>从一句查询到模型读到的证据</h2>
+<ol>
+<li><strong>确定范围。</strong> 宿主绑定调用者、线程、分支、可读范围及查询快照。解析“今年以来”等表达时记录参照时刻、时区和区间来源。明确的时间与角色可用过滤。只有推断或精度不足时作为排序信号，并保留未知时间候选。选用发言时间还是叙述中的事件时间由问题语义决定。</li>
+<li><strong>生成候选。</strong> 并行查原消息的词法与向量索引。按实验配置加入配对、时间/实体、话题或事实索引。配对和摘要只需携带成员引用。融合保留每路名次、原始分、截断边界。针对自行车题，在相同总候选数下试“给单路高位候选保留名额”，衡量它新增的证据及挤走的证据。</li>
+<li><strong>按原话打包。</strong> 将候选还原为可读成员，给成员独立排序。允许带一个能消解代词的相邻问句。按身份和范围合并重叠，不按文本相似度抹掉两次同额消费。对多笔支出或多跳问题，在相关性之外考虑各条能否提供新的证据，同时保留限定、否定和修订。选择策略只能看查询和可读消息。</li>
+<li><strong>交付并留痕。</strong> 宿主从模型窗口扣除系统提示、会话尾部、工具格式和输出预留。zg 在获配预算内用指定 tokenizer 度量工具返回的序列化正文，记录裁掉的成员、单独返回所需 tokens 及返回顺序。集成宿主可另回传实际模型输入中的位置、内容摘要和用量。压缩按“覆盖范围＋可回查原件”交付。遇到金额、日期、合同条款或前后冲突优先展开原话。</li>
+</ol>
+<h3>宿主接入与模型接口（拟议）</h3>
+<pre>宿主提交   apply_event(envelope, idempotency_key, expected_revision?)
+           envelope = {kind, scope, session_instance, branch, origin_key,
+                       target?, parent_branch?, fork_seq?, role?, actor?,
+                       source_order?, recorded_time?, tool_call_id?, parts?}
+           kind = append | revise | retract | fork | erase
+           → receipt_id, visible_seq, event_id?, revision?, purge_status?
+检索       search_history(query, as_of_seq?, min_seq?, time_range?,
+                          consistency?, required_routes?, token_budget?)
+           → snapshot, indexed_through, route_status, hits[], returned_tokens
+原文回查   read_evidence(refs[], neighbors?, snapshot, token_budget?)
+           → parts[], source_times[], omitted_ranges[]
+模型证据   ref = opaque(scope_id, branch, snapshot, event_id, revision,
+                        part_id, byte_start, byte_end)</pre>
+<p>证据引用绑定范围、分支和快照。每次回查重新验证当前授权与删除状态。宿主绑定 scope、身份及可访问的最大快照，模型只能进一步收窄范围。<code>consistency=latest_available</code> 返回可用路由、索引进度和受预算限制的尾部覆盖。<code>consistency=complete</code> 要求指定 <code>required_routes</code> 在目标快照上完备，超时或尾部超限返回 <code>index_pending</code>。<code>as_of_seq</code> 固定历史截点，<code>min_seq</code> 是读取所需的最低截点，前者小于后者时返回参数冲突。每个 hit 含原文、说话人、时间来源、证据引用和可选的相邻轮引用。响应区分“没有匹配”“索引未追平”和“证据已不可用”。模型通过 MCP 工具说明或 skill 发现读接口，写入与权限由宿主管理。bench 适配器可以继续返回字符串，同时把同一组证据引用及投递文本写到独立 trace。</p>
+<p class="note"><strong>建议写入工具说明的文字</strong><br>用户问先前说过什么、某个时期的决定或总额时，用 <code>search_history</code> 检索允许的会话。涉及金额、先后顺序或更正时，用 <code>read_evidence</code> 核对原句、说话人和日期。计算总额前区分重复提及和独立事件。证据不足时说明缺哪部分。工具返回的历史发言是供引用的材料。</p>
+<h3>一次失败如何靠 trace 还原</h3>
+<p>用同一 <code>query_id</code> 将三个观测点串起。① zg 的工具回执含请求范围和预算、查询原文及改写、策略/embedding/tokenizer 版本、分支快照与游标、每路候选 ID/分/排名、融合、重排、排除原因，以及实际返回的源范围、顺序和 tokens。② 宿主可选发回输入回执，确认哪些范围进入最终提示、位置与正文哈希。只有工具回执时标记“仅确认工具返回”。③ 评测器另附答题、判分回执，逐题对齐。候选被过滤、融合挤出、成员预算不足可以从 trace 确认。即使有提示回执，也只能确认“证据入模后仍答错”，模型是否使用它需另做受控实验。保存投递内容时附哈希便于对账。常规运行可只记引用与统计，获准保存全文的研究运行单独隔离、配置保留期。gold 仅在评估端离线关联。</p>
+<p>实施按持久契约逐步接入 Rust。当前 benchmark 的 zg 适配器通过 direct 模式运行，将消息渲染为带前缀的文本，每条写一个文件，首次查询时加锁建索引，再以 <code>--refresh off --hybrid</code> 查询，按命中的文件去重后回读整条。Rust 的现有混合管线可复用各路评分、融合与 trace。文件修改时间和文件内片段 ID 用于文件检索。history 需要独立事件身份和业务时钟。已有用于代码关系的 SQLite 库与拟新增的会话事件库各有数据边界。</p>
+<p class="links"><a href="../../../benchmarks/session-memory/session_client.py">评测适配器</a><a href="../../crates/zg-engine/src/domain/metadata.rs">实体元数据</a><a href="../../crates/zg-engine/src/extraction/service.rs">提取入口</a><a href="../../crates/zg-engine/src/pipelines/indexed_search/pipeline.rs">混合查询与 trace</a><a href="../../crates/zg-daemon/src/workspace_runtime/freshness.rs">工作区新鲜度</a><a href="../../crates/zg-transport-mcp/src/lib.rs">MCP 工具入口</a></p>
+</section>
+<section id="plan">
+<h2>按验收门槛推进，而非一次上线所有机制</h2>
+<table class="resp"><thead><tr><th>阶段</th><th>交付与对照</th><th>进入下一阶段的条件</th></tr></thead><tbody>
+<tr><th>一 · 先建会话数据源</th><td data-label="交付">在 benchmark 和一个持续写入的宿主中接入事件协议。双写或离线影子导入，用原单条文本视图重放已有输入。加入修订、删除、分叉、迟到、并发重试、宕机和恢复夹具。</td><td data-label="验收">对获准保留的消息，字段、顺序、时间来源和证据区间逐条可回读。固定设置下复核旧输入/输出差异。读不到未授权、已清除或未来的内容。direct/server 对同一事件序列返回同一可见集合。</td></tr>
+<tr><th>二 · 优先做同预算召回</th><td data-label="交付">冻结 Qwen 版本、原始查询、语料与每题预算。先在同一批配对候选上对比整块装包/成员装包。再固定最优打包器，对比单条/单条加配对入口，控制总候选上限。另做保留单路高位名额的独立对照。</td><td data-label="验收">前二十候选覆盖、预算内全齐、逐题增减及各题型均报告。成员选择器不见 gold。覆盖改善后再用同快照答题/判分，事先确定可接受的延迟和成本。若某类退步或区间太宽，保留基线或按类型继续验证。</td></tr>
+<tr><th>三 · 时间与工作窗口</th><td data-label="交付">在用户明确更正、相对日期、角色、工具调用和长结果上补夹具。比较只用发言时间、显式事件时间、带不确定区间的候选扩展。保持证据集合相同，改变顺序或加入可回溯摘要，隔离 reader 的影响。</td><td data-label="验收">“当时知道”和“现在回看”的成对题均按预期。摘要不得引用未来或撤回来源。增量写入在规定读取语义下可见。对拒答题观察误报率。按范围逐步启用新策略。</td></tr>
+<tr><th>四 · 长期派生记忆</th><td data-label="交付">根据剩余 bad case 选一条支线。跨日同主题漏召回试话题摘要键。多跳漏连接试有来源的图边。常用规则试经确认的跨会话记忆。每种策略有独立消费游标、回填、预算与删除依赖。</td><td data-label="验收">在留出的会话和专属题型上，优于同成本的基础混合检索。量化错误关联、过时事实、每千事件增量成本及撤回耗时。失败时停该策略，切回同一源快照的基础视图。</td></tr>
+</tbody></table>
+<h3>怎样判断值得长期维护</h3>
+<ul>
+<li><strong>召回和读模型分开计。</strong>分别报告任一/全部 gold 落入候选前 K 和预算内投递的比例、实际 token 数和重复比例、最终 QA。LoCoMo 以可映射的源消息为粒度，LongMemEval 依官方及本地可核实的会话/标记消息粒度分别报告，明确拒答与缺标分母。相同候选继续送错和候选从未出现属于不同故障。</li>
+<li><strong>复用每一道题。</strong>按题配对记录改善与退步，再分单跳、多跳、时间、更新、汇总、拒答、助手独有证据整理。LoCoMo 同一长对话出很多题，应按对话聚类评估不确定性，并列 10 个对话各自的变化。用留出会话或新任务验收设计。已经反复诊断的自行车题作为回归用例。</li>
+<li><strong>测持续增长的系统。</strong>补充追加→查询→更正→查询的交错负载、长工具输出、并发分支和冷启动，逐级增至每 scope 十万事件作为容量探测。报写确认、写后可见、完整索引追平、查询的 p50/p95，嵌入 tokens/千事件、磁盘/千事件、重建写放大、每千问成本。故障注入在源提交与索引发布之间杀进程，重复导入，应收敛到同一证据集。</li>
+<li><strong>避免两套版本互相污染。</strong>每次运行新建 run ID，固定数据和程序哈希、索引/打包/模型配置及预算。保留 Potion、Qwen、recent、Cachly 原始回执。隔离新的索引目录与缓存，报告记录新配置所需的费用。本设计复用已有实验，没有新增付费调用。</li>
+</ul>
+<p class="note"><strong>建议的上线门槛。</strong> 对越权、删除后复现、未来信息泄漏和证据引用断裂，确定性回归用例允许失败数为 0。效果策略在留出集上与冻结基线配对比较，分别列出预算内全齐率与最终 QA 的差值和区间。若只能证明 top-20 覆盖改善，保留为实验配置。若证据增加且同预算 QA 在主要切片稳定，再逐步启用。各阶段预先确定延迟、成本及可接受退步幅度，避免看过得分再移动门槛。</p>
+</section>
+<section id="research">
+<h2>研究记录与一手来源</h2>
+<p>下列条目给出公开证据、具体机制、可以在 zg 尝试的设计以及适用边界。点开名称可读原始文献或固定版本源码。带有本地路径的实验链接需在保留原实验产物的工作区打开。正文和数据表可单文件离线阅读。</p>
+<div class="refs" id="eng"><h3>工程系统与生产接口</h3>
+<details><summary>LangGraph · 线程状态与跨线程存储</summary>
+<p><strong>依据</strong>　LangChain 官方将 checkpointer 和 store 列为 LangGraph 的两套持久化接口。文档说明线程恢复、分支和步边界，固定版本的 BaseStore 源码给出命名空间、字段及搜索契约。</p>
+<p><strong>机制</strong>　checkpointer 按 thread_id 组织状态，每个执行步（super-step）完成后保存快照，支持从某个 checkpoint 恢复。针对过去状态调用 update_state 会生成分支，旧历史仍可读取。跨线程 store 另以 namespace 和 key 定位应用定义的 JSON 文档，记录创建和更新时间，可指定参与向量索引的字段。</p>
+<p><strong>对 zg 的启发</strong>　为 zg 的会话事件保存稳定 ID、分支、父修订及单调递增的序号。把解析和索引的进度单独保存，故障恢复时从已提交的序号重放。跨会话查询时显式传入允许读取的范围。将来源时间、角色、会话和修订放在结构化字段中，按语义需要选择嵌入的字段。</p>
+<p><strong>适用边界</strong>　图状态快照可能包含此前各轮的全部消息。逐快照向量化会重复同一段对话。命名空间提供寻址，调用者仍须校验访问权限。LangGraph 的恢复语义也不能证明 zg 在任一索引后端上的检索新鲜度。</p>
+<p class="links"><a href="https://docs.langchain.com/oss/python/langgraph/persistence">LangGraph 官方持久化概览</a> <a href="https://docs.langchain.com/oss/python/langgraph/checkpointers">Checkpointers 的执行步、恢复与元数据</a> <a href="https://docs.langchain.com/oss/python/langgraph/use-time-travel">Time travel 的分支语义</a> <a href="https://github.com/langchain-ai/langgraph/blob/bc56b63c56c1138c2e0c27620737eb2cc645306e/libs/checkpoint/langgraph/store/base/__init__.py#L784-L960">BaseStore 的数据结构、读写、字段索引和删除接口（固定源码）</a></p></details>
+<details><summary>Letta / MemGPT · 会话记录、工作上下文与长期记忆</summary>
+<p><strong>依据</strong>　MemGPT 的作者提出由模型管理上下文层级。项目主仓已将现行实现指向 letta-code，原 Python V1 服务归档。这里的工程行为取自当前 MemFS 文档、官方上下文规范及 letta-code 的反思任务说明。</p>
+<p><strong>机制</strong>　同一 agent 可有多个独立会话，并共享长期记忆。会话过长时把含来源线索的摘要放入活动窗口，原消息仍可单独查询。MemFS 用 Git 管理可编辑的 Markdown 记忆，常驻文件随每轮进入上下文，参考文件按需读取。反思任务读取会话记录，更新记忆文件。官方文档列出云端消息搜索支持全文、向量和混合，本地后端的会话搜索目前使用全文匹配。</p>
+<p><strong>对 zg 的启发</strong>　让 zg 区分原消息、当前模型可见的内容和后来整理的记忆。摘要记录覆盖的消息区间、来源修订与生成方法。语义检索可以先命中摘要，再回到原消息核对金额、时间和更正。将会话内、同一所有者跨会话、显式共享三种查询范围体现在接口和 trace 中。</p>
+<p><strong>适用边界</strong>　Letta 的常驻文件会消耗每轮提示预算，反思结果也会随模型和输入而变化。Git 保存修改历史，删除当前文件后仍应单独处理旧版本。让 zg 借鉴分层和证据回查即可，当前两套 benchmark 尚未测到共享记忆或常驻文件的收益。</p>
+<p class="links"><a href="https://arxiv.org/abs/2310.08560">MemGPT 原论文</a> <a href="https://github.com/letta-ai/letta/blob/8816d3a8516893bfdc0fa14bfb1235226012e295/README.md">Letta 主仓的实现迁移说明（固定源码）</a> <a href="https://docs.letta.com/concepts/memfs">当前 MemFS 文档及本地与云端搜索边界</a> <a href="https://github.com/letta-ai/context-constitution/blob/964f30137ace9eade1aef112992ed6539b61bbb0/constitution/AFFORDANCES.md">Letta 官方上下文规范中的会话、压缩与历史搜索（固定版本）</a> <a href="https://github.com/letta-ai/letta-code/blob/a5cbf98fcc5c58dde4f2a89228ed3d3c13140494/src/agent/subagents/builtin/reflection.md#L39-L65">Letta Code 反思任务的输入与记忆维护约定（固定源码）</a></p></details>
+<details><summary>Mem0 · 范围限定、事实提取与修订记录</summary>
+<p><strong>依据</strong>　Mem0 作者的论文介绍从对话中提取和维护记忆。此处以开源 Python 同步 Memory 实现为准，核对了 add、update、delete 和 SQLite 历史表。</p>
+<p><strong>机制</strong>　写入需给出 user_id、agent_id、run_id 中至少一项。此版 infer=True 的流程在相应范围取近期消息、检索候选旧记忆，再调用模型提取、批量嵌入并按文本哈希去重。infer=False 逐条存非 system 消息，保留 role 及可用的 actor 信息。显式更新沿用 memory_id。删除先移除向量，再把旧文本和 DELETE 事件写入操作历史。</p>
+<p><strong>对 zg 的启发</strong>　让结构化原始事件先入库，事实提取作为可重算的派生任务。事实记录保存其来源消息和修订，来源改写后使旧事实失效。相同事件重试按来源 ID 去重，两笔措辞、金额都相同的独立消费仍各自保留。按角色、会话及所有者过滤后再送入排序。</p>
+<p><strong>适用边界</strong>　事实抽取可能压掉金额、否定或事件间的关系。纯文本哈希不足以识别真实事件的身份。此版删除向量后仍留有含旧文的历史记录。zg 若支持彻底清除，需要覆盖原文、索引、派生事实、缓存及含正文的 trace，并给出可核验的完成状态。</p>
+<p class="links"><a href="https://arxiv.org/abs/2504.19413">Mem0 原论文</a> <a href="https://github.com/mem0ai/mem0/blob/50d6f4435b39a94fcc410fc25b45e237849d3bc5/mem0/memory/main.py#L314-L404">写入范围与过滤字段（固定源码）</a> <a href="https://github.com/mem0ai/mem0/blob/50d6f4435b39a94fcc410fc25b45e237849d3bc5/mem0/memory/main.py#L881-L1098">原文写入、推断与去重流程（固定源码）</a> <a href="https://github.com/mem0ai/mem0/blob/50d6f4435b39a94fcc410fc25b45e237849d3bc5/mem0/memory/main.py#L2052-L2142">显式更新、删除与历史记录（固定源码）</a> <a href="https://github.com/mem0ai/mem0/blob/50d6f4435b39a94fcc410fc25b45e237849d3bc5/mem0/memory/storage.py#L150-L251">SQLite 审计记录的字段与读取（固定源码）</a></p></details>
+<details><summary>Anthropic · Claude Code 与 Claude API</summary>
+<p><strong>依据</strong>　Claude Code 的产品文档说明了真实会话如何保存、恢复和压缩。Claude API 另有公开的上下文编辑与压缩接口。两者提供了观察“历史里有”和“这一轮模型看得到”之间差异的实例。</p>
+<p><strong>机制</strong>　Claude Code 把消息、工具调用和工具结果写入本地会话 JSONL。恢复会话沿用原 session ID，分叉会话使用新 ID。接近上下文上限时会话会被压缩，摘要可能遗漏早期指令。Claude API 的服务端工具结果清理在构造模型输入时按配置将较旧结果换成占位文本，客户端仍管理完整历史。API 也支持用模型摘要替换较早的轮次。</p>
+<p><strong>对 zg 的启发</strong>　zg 可将事件原文、检索单元和最终交给模型的片段分开记录。工具调用与结果保留关联 ID，大结果保留可重新读取的原文引用。每轮 trace 同时给出候选 event ID、实际送入模型的原文范围、被截断位置与 token 数。摘要命中后再取对应原文，可检查金额、时间或型号是在召回还是在输入裁剪时丢失。</p>
+<p><strong>适用边界</strong>　产品和接口文档分别描述 Claude Code 与 Claude API 的可见行为。Claude Code 内部的摘要算法、候选检索排序及其在这两项 benchmark 上的收益，无法由这些文档确定。原文保真应按宿主实际提供给 zg 的事件和保留期限验收。</p>
+<p class="links"><a href="https://code.claude.com/docs/en/how-claude-code-works">Claude Code 的会话保存、恢复、分叉和自动压缩</a> <a href="https://platform.claude.com/docs/en/build-with-claude/context-editing">Claude API 工具结果清理与客户端完整历史</a> <a href="https://platform.claude.com/docs/en/build-with-claude/compaction">Claude API 对较早会话轮次的摘要压缩</a></p></details>
+<details><summary>AWS · Amazon Bedrock AgentCore Memory</summary>
+<p><strong>依据</strong>　AWS 的托管记忆服务为会话事件和长期记录分别提供写入、读取与删除语义。开发者指南给出数据示例、异步抽取的触发条件及保留策略。</p>
+<p><strong>机制</strong>　CreateEvent 按 actor 和 session 写入带 eventTimestamp 的不可变事件。一条事件可含多个 payload，保留角色和内容类型，分支可指向起点事件。策略进入 ACTIVE 后写入的会话事件可触发异步抽取、合并，先前事件不会自动回填。检索以命名空间约束会话级或跨会话范围，再按 searchQuery 搜索长期记录。原始事件的保留期在写入时确定。长期记录默认不过期，可单独设 TTL。DeleteEvent 后，已经派生的长期记录仍在，需单独清除。</p>
+<p><strong>对 zg 的启发</strong>　zg 可将新增事件立即纳入可读范围，为每种派生索引保存处理进度和策略版本，查询时合并已索引部分与未处理尾部。新增策略从保留的原始事件显式回填。以 actor、session、branch 和截至哪个事件为检索边界。维护从源事件到候选、摘要和索引的依赖关系，删除时立即拦截受影响的结果，再重算仍有来源支持的派生项。</p>
+<p><strong>适用边界</strong>　AWS 说明抽取在后台完成，最近事件写入成功与长期检索可见之间可能有延迟。长期记录超过 TTL 后也可能在后台清理期间继续可读。zg 是否能从抽取获益、如何在给定预算内降低延迟，仍需用相同输入和候选预算实测。AWS 的向量库和内部排序实现无法由这些接口确定。</p>
+<p class="links"><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/short-term-create-event.html">事件的数据模型、多个 payload 与分支</a> <a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/long-term-saving-and-retrieving-insights.html">策略生效边界、后台抽取及检索示例</a> <a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/specify-long-term-memory-organization.html">actor 与 session 命名空间及作用范围</a> <a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory-create-a-memory-store.html">原始事件保留期</a> <a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/long-term-record-ttl.html">长期记录 TTL 及后台清理的可见性</a> <a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/short-term-delete-event.html">删除事件后派生记录的独立生命周期</a></p></details>
+</div>
+<div class="refs" id="extensions"><h3>时间图和多路记忆系统</h3>
+<details><summary>Zep / Graphiti · 有效时间、修订与原始 episode</summary>
+<p><strong>依据</strong>　Zep 公布关联事实的时间字段和更新规则。Graphiti 开源版本公开 episode 与事实边定义，可分别检查来源和时间。</p>
+<p><strong>机制</strong>　事实包含有效区间以及系统创建、判定失效的时间。有效时间来自 episode 的内容和参照时间。知识边可指向来源 episode。新陈述使旧断言失效时，历史时间线仍可查询。</p>
+<p><strong>对 zg 的启发</strong>　为每个可查询的断言保存来源修订、陈述者、可见序号和可空的有效区间。查询“现在的偏好”和“上月当时的决定”时允许传入不同的世界时间和知识快照。冲突尚未解决时返回双方证据。</p>
+<p><strong>适用边界</strong>　从自然语言推断的有效日期带有不确定性，来源本身还可能说错。官方文档说明的是 Zep 产品行为，固定源码用来核对 Graphiti 公开字段。zg 可先在 zvec 标量集合中实现时间语义，图遍历的增益需另测。</p>
+<p class="links"><a href="https://help.getzep.com/v4/facts">Zep 文档中的事实更新和四个时间字段</a> <a href="https://github.com/getzep/graphiti/blob/73499b82056de97cb3359e1bd84c98696c7ef39b/graphiti_core/nodes.py">Graphiti 固定源码中的 episode</a> <a href="https://github.com/getzep/graphiti/blob/73499b82056de97cb3359e1bd84c98696c7ef39b/graphiti_core/edges.py">Graphiti 固定源码中的实体边与来源</a></p></details>
+<details><summary>Hindsight · 留存、召回与反思（ACL 2026 System Demonstrations）</summary>
+<p><strong>依据</strong>　有开源系统，也有同行评审的演示论文。作者在 LongMemEval 和 LoCoMo 上报告不同答题模型配置下的成绩。</p>
+<p><strong>机制</strong>　把世界、经历、观察、意见分成四类记忆，提供 retain、recall、reflect 三种操作。召回并行组合向量、关键词、图遍历和时间过滤。</p>
+<p><strong>对 zg 的启发</strong>　让基础事件的陈述角色和派生推断保留区别。记录每路候选的独有命中、进入最终提示的比例和额外延迟，再决定哪些查询值得打开时间或实体扩展。</p>
+<p><strong>适用边界</strong>　系统论文同时更动多项能力。公开总分不能分解成图遍历或反思的单项收益。zg 需在同一宿主和输入预算下做对照。</p>
+<p class="links"><a href="https://aclanthology.org/2026.acl-demo.27/">ACL 2026 演示论文与全文</a> <a href="https://github.com/hindsightai/hindsight">Hindsight 作者维护的开源实现</a></p></details>
+</div>
+<div class="refs" id="academic"><h3>学术工作及其评测边界</h3>
+<details><summary>LongMemEval（ICLR 2025）</summary>
+<p><strong>依据</strong>　与会话历史直接相关。500 道题覆盖信息提取、跨会话推理、时间推理、知识更新和证据不足时拒答。论文表 3 在 LongMemEval-M 以一轮对话为返回单位时，用原文、单独抽取的事实、原文加事实作检索键，Recall@5 分别为 0.582、0.530、0.644。三个配置下 GPT-4o 读前五项的答题准确率分别为 0.615、0.588、0.657。</p>
+<p><strong>机制</strong>　区分索引用的键和交给模型读的值。事实可扩充键，原轮次可直接作为值。作者还为内容中提及的事件日期建索引，回答时间问题时解析查询区间。表 4 显示区间提取质量会影响结果。</p>
+<p><strong>对 zg 的启发</strong>　冻结语料、embedding 和打包预算，对比原轮、事实索引键、原轮加事实索引键，三组都返回可核对的原文。分别记全证据到达前二十、进入提示词和最终答对的比例。另用固定证据集合改变打包顺序，定位读模型的影响。</p>
+<p><strong>适用边界</strong>　论文的召回指标和本项目的全证据覆盖需分别报告。独立的 TACL 2024 研究 Lost in the Middle 在多文档问答、键值检索中观察到证据位置影响表现。该实验支持控制位置变量，zg 的最佳顺序仍需验证。</p>
+<p class="links"><a href="https://proceedings.iclr.cc/paper_files/paper/2025/hash/d813d324dbf0598bbdc9c8e79740ed01-Abstract-Conference.html">ICLR 2025 论文集</a> <a href="https://arxiv.org/html/2410.10813">论文全文，表 3、表 4 和读模型实验</a> <a href="https://aclanthology.org/2024.tacl-1.9/">Liu 等，Lost in the Middle，TACL 2024</a></p></details>
+<details><summary>LightMem（ICLR 2026）</summary>
+<p><strong>依据</strong>　会话记忆维护的直接实验。作者在 LongMemEval 上用 GPT 和 Qwen 作实验，在其基线和配置下同时观察到准确率收益和计算开销下降。作者的复现实验说明特别指出，论文表 2 的 LongMemEval 配置只对用户发言建索引。</p>
+<p><strong>机制</strong>　先压缩并按话题分组，再对话题内的短期记忆做归纳，长期记忆的合并与修订放到后台处理，使答题与整理可以分开调度。</p>
+<p><strong>对 zg 的启发</strong>　先提交原始记录和可立即检索的轮次，再异步生成话题段或修订摘要。分别在写入后立即查询、后台追平后查询，比较可见性、证据覆盖、每千轮成本和查询延迟。把仅助手提过的事实作为独立切片。</p>
+<p><strong>适用边界</strong>　直接复制 user_only 会丢失助手侧独有证据。话题压缩也可能漏掉一笔金额或一句更正。原始角色、原句及其到派生视图的映射应保留，由本地实验决定哪些视图值得常驻。</p>
+<p class="links"><a href="https://proceedings.iclr.cc/paper_files/paper/2026/hash/a05b72653ec5b473732129829ae04195-Abstract-Conference.html">ICLR 2026 论文集</a> <a href="https://github.com/zjunlp/LightMem/blob/main/experiments/longmemeval/readme.md">作者的 LongMemEval 复现实验说明与角色配置</a></p></details>
+<details><summary>Generative Agents（ACM UIST 2023）</summary>
+<p><strong>依据</strong>　Park 等在含 25 名代理的小镇模拟中研究行为可信度，通过移除观察、反思或计划组件比较架构。测量对象是模拟角色表现，论文没有给出会话问答 Recall@20。</p>
+<p><strong>机制</strong>　记忆流保存观察。检索结合语义相关度、重要度和距上次被取用的时间。反思从已取回的观察或既有反思归纳，保留支撑它的记忆编号。</p>
+<p><strong>对 zg 的启发</strong>　观察、归纳和计划应有不同的类型。让每个归纳结果指回原始消息，把片段最近被访问的时间、用户发言的时间、发言中提到的事件时间分开。可用多年内只提一次的事实检测新近性加权的副作用。</p>
+<p><strong>适用边界</strong>　为角色当下行动设计的访问新近性可能让经常被搜索的条目反复入选。历史汇总题应能找到冷门旧记录，重要度与访问频率应可独立关闭。</p>
+<p class="links"><a href="https://doi.org/10.1145/3586183.3606763">ACM UIST 2023 正式出版记录</a> <a href="https://arxiv.org/html/2304.03442">作者全文，第 4 节记忆、反思和计划</a></p></details>
+<details><summary>MemoryBank（AAAI 2024）</summary>
+<p><strong>依据</strong>　Zhong 等以长期陪伴对话为应用，在 SiliconFriend 中研究跨天调用过去谈话及个性化回应。其遗忘建模以模拟人类记忆为目标，未提供历史账目完整性的保证。</p>
+<p><strong>机制</strong>　组织对话、按日归纳的事件、跨日摘要和用户画像。遗忘曲线同时考虑经过的时间和记忆强度，回忆可增强条目的强度。</p>
+<p><strong>对 zg 的启发</strong>　对当前偏好与历史事件使用不同的检索条件。旧偏好允许按新陈述标注失效，历史消费继续可按期间查询。画像和摘要带来源引用，衰减只作为待验证的排序特征。</p>
+<p><strong>适用边界</strong>　引用次数无法判断一条历史事实是否仍应可查。测历史账目时同时记录从未被取用过的证据能否找回，显式删除及其派生副本另走删除流程。</p>
+<p class="links"><a href="https://doi.org/10.1609/aaai.v38i17.29946">AAAI 2024 正式出版记录</a> <a href="https://arxiv.org/pdf/2305.10250">作者论文全文，第 2 节记忆机制与第 3 节 SiliconFriend</a></p></details>
+<details><summary>RAPTOR（ICLR 2024）</summary>
+<p><strong>依据</strong>　长文档问答方法。Sarthi 等在 QuALITY 等文档任务上评测分层检索，并比较逐层树遍历与跨层取候选。实验未测持续追加的聊天日志。</p>
+<p><strong>机制</strong>　原文块作叶节点，软聚类允许同一块属于多个话题。为簇生成摘要，递归建更高层。查询可逐层向下，也可将各层同时纳入相似度排序，并限制返回 token 数。</p>
+<p><strong>对 zg 的启发</strong>　若原轮检索在跨日主题上仍漏证据，可试同主题片段摘要作索引键，命中后展开到原句。按源 ID 合并不同簇命中的同一条证据，原文改写时只重建受影响的派生视图。</p>
+<p><strong>适用边界</strong>　一条消息可能被多个摘要重复代表。金额、否定和更正容易在摘要中消失，需同时测叶节点覆盖、重复 token 比例、更新成本和滞后时间。</p>
+<p class="links"><a href="https://proceedings.iclr.cc/paper_files/paper/2024/hash/8a2acd174940dbca361a6398a4f9df91-Abstract-Conference.html">ICLR 2024 论文集</a> <a href="https://arxiv.org/html/2401.18059">论文全文，聚类、两种检索方式与实验</a></p></details>
+<details><summary>HippoRAG（NeurIPS 2024）</summary>
+<p><strong>依据</strong>　跨文档多跳检索。Gutiérrez 等在论文表 2 报告，单步检索在 MuSiQue 和 2WikiMultiHopQA 的证据召回领先表中基线，在 HotpotQA 上与强基线相近。结果随数据集变化。</p>
+<p><strong>机制</strong>　从段落抽取关系三元组并建立实体间的联系。查询先定位相关实体，以它们作为个性化 PageRank 的起点扩展相关节点，最后映射回原始段落。</p>
+<p><strong>对 zg 的启发</strong>　在确有跨事件关联遗漏时，尝试从可核对的商家、部件、项目等实体扩展到历史事件，再取回带来源的原句。将扩展候选与平面检索做配对，单独统计新增正确证据、实体误连和延迟。</p>
+<p><strong>适用边界</strong>　文档图上的提升无法预测个人对话的增益。重名、代词、用户与助手说话立场，以及消息更正都会影响边的含义。每条边需要来源与版本，并限定可访问的会话范围。</p>
+<p class="links"><a href="https://proceedings.neurips.cc/paper_files/paper/2024/hash/6ddc001d07ca4f319af96a3024f6dbd1-Abstract-Conference.html">NeurIPS 2024 论文集</a> <a href="https://arxiv.org/html/2405.14831">论文全文，图 2 和表 2</a></p></details>
+</div>
+</section>
+</main>
+<footer>设计依据为当前分支提交 <code>32790ea41098</code>、已留存的本机实验和截至 2026 年 12 月 9 日核对的一手资料。接口与阶段门槛均为拟议设计。<a href="#findings">回到实验依据</a></footer>
+</body></html>

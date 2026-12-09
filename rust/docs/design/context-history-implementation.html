@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>zg 会话历史 · 接入、回读与实测</title>
+<style>
+:root{color-scheme:light;--paper:#fffefa;--ink:#183337;--soft:#4b6261;--green:#08645d;--line:#c8d9d3;--wash:#eaf3ee}*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow-wrap:anywhere}
+main,header,footer,nav{max-width:920px;margin:auto;padding-inline:clamp(16px,4vw,48px)}
+header{padding-top:clamp(24px,5vw,52px)}h1,h2,h3{line-height:1.35;margin:.35em 0 .55em}h1{font-size:clamp(1.9rem,5vw,3.05rem)}h2{font-size:clamp(1.33rem,3.3vw,1.65rem)}
+p{margin:.45em 0 .7em}.intro{font-size:1.12rem}a,summary{color:var(--green)}a{text-underline-offset:.2em}a:focus-visible,summary:focus-visible{outline:3px solid #a65a10;outline-offset:3px}
+nav div{border-block:1px solid var(--line);margin:1.1em 0;display:flex;gap:.35em 1.4em;flex-wrap:wrap;padding:.55em 0}section{margin:1.6em 0}.meta,.refs,footer{font-size:.88rem;color:var(--soft)}.callout{background:var(--wash);padding:.65em 1em;border-left:3px solid var(--green)}.refs a{margin-right:.65em}
+details{padding:.65em 0;border-top:1px solid var(--line)}summary{cursor:pointer;font-weight:650}details>:not(summary){margin-left:.7em}
+code,pre{font: .9em/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}code{background:#edf2ef;padding:0 .18em}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef3ef;border-radius:4px;padding:.7em 1em}table{width:100%;border-collapse:collapse;font-size:.94em}td,th{text-align:left;vertical-align:top;padding:.42em .53em;border-bottom:1px solid var(--line)}
+thead{background:var(--wash);color:var(--green)}footer{padding-top:.7em;padding-bottom:1.7em;border-top:1px solid var(--line)}
+@media(max-width:560px){table,tbody,tr,td,tbody th{display:block}thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}td,tbody th{border:0;padding:.08em 0}tbody tr{border-bottom:1px solid var(--line);padding:.35em .2em}td[data-label]::before{content:attr(data-label) "　";font-weight:600;color:var(--green)}details>:not(summary){margin-left:0}}
+@media print{nav{display:none}header,main,footer{max-width:none}details::details-content{display:block;content-visibility:visible}body{font-size:10.5pt}}
+</style></head><body><header>
+<div class="meta">zvec-grep · 当前分支实现与本机回执 · 2026 年 12 月 9 日</div>
+<h1>会话写进 zg 以后，模型能找回什么？</h1>
+<p class="intro">宿主可以逐条写入带角色、时间和部件的消息，按范围、分支与修订检索，再用证据引用读回原句。原生存储和增量索引已通过回读验证。现有小样本同时显示，改用结构化数据源会改变召回效果，LoCoMo 仍有明显退步。</p>
+</header><nav aria-label="目录"><div><a href="#use">宿主接入</a><a href="#see">模型可见面</a><a href="#measure">检索实测</a><a href="context-history.html">长期设计</a></div></nav><main>
+<section id="use"><h2>宿主从消息提交时开始写</h2>
+<p>宿主给每个事件稳定的 <code>event_id</code>，在来源实际交付的时间、角色、文本、caption 和工具结果上建模。每个工作区的 <code>.zvec-grep/history/events.zvec</code> 是一个原生 zvec collection。事件修订、检索用的词项、写入回执和按模型配置隔离的向量缓存都保存在这个集合里。提交事务时更新词法索引，向量查询补齐当前可见快照缺少的片段向量。默认向量键只编码部件正文，可选投影再加角色、说话人及源时间。附件元信息和整份事件 JSON 不进入正文键。源消息正文和附件保存在修订行的载荷字段。词法行保留过滤列、词项和词频，由此可以从倒排索引命中部件并按证据引用回读原文。编辑后只需为新修订生成向量。<code>direct</code> 与 <code>server</code> 调用同一个引擎。</p>
+<pre>zg --history apply  --root "$PWD" --mode direct &lt; event.json
+zg --history stream --root "$PWD" --mode direct &lt; events.jsonl</pre>
+<p><code>apply</code> 接收一个 JSON 事件或一个原子批次数组。<code>stream</code> 在同一进程连续读取，一个 JSON 文档一笔事务，成功后立即输出并刷新一行回执。direct 和 server 的每个紧凑 JSON 请求上限均为 32 MiB（含工作区路径和操作封套）。超长会话可以分批持续写入，附件可保存来源引用。宿主可用管道持续写入。以回执里的 <code>visible_seq</code> 发起查询，比猜测后台需要等待多久更可靠。</p>
+<details open id="scalars"><summary>怎样用 zvec 标量过滤 history</summary>
+<p>调用方传入结构化的 <code>filter</code>。CLI、server 和绑定范围的 MCP 使用相同的字段。词法查询和向量查询都先按 scope、分支截点与筛选条件查询 zvec，核对该快照的可见修订，再计算对应候选的分数。一次更正可以改变 actor 或时间。可信宿主直接查看 collection 的 <code>kind = 'revision'</code> 行时会看到历史修订，已撤回的行也可为保留策略继续存在。向模型提供证据时应通过 history 接口，由它执行分叉、截点和撤回检查。</p>
+<table><thead><tr><th>来源</th><th>API 字段</th><th>zvec 列和约束</th></tr></thead><tbody>
+<tr><th>范围和快照</th><td data-label="API">scope、branch、as_of_seq</td><td data-label="zvec">scope、branch、seq。宿主限定范围，分支继承祖先截止点。</td></tr>
+<tr><th>身份与关系</th><td data-label="API">event_id、session_instance、role、actor、reply_to、tool_call_id</td><td data-label="zvec">event_id 对应 event，其余列同名。均为带标量索引的字符串，支持精确相等。</td></tr>
+<tr><th>发言时间与顺序</th><td data-label="API">recorded_from_ms / recorded_before_ms、source_order_from / source_order_before</td><td data-label="zvec">recorded_ms、source_order 为 64 位整数。两组区间都含起点、不含终点。来源未给出时间时保留空值。</td></tr>
+</tbody></table>
+<pre>{"scope":"me","branch":"main","query":"helmet","mode":"hybrid",
+ "filter":{"session_instance":"s1","actor":"Kai",
+           "recorded_from_ms":1767225600000,"recorded_before_ms":1767312000000}}</pre>
+<p>将请求交给 <code>zg --history search</code>。回执中的 <code>scalar_predicates</code> 显示本次元数据过滤表达式。词法倒排字段为 <code>term_keys</code>。向量缓存使用 zvec 的 <code>ArrayFloat</code>，当前沿用原模型的精确打分。嵌套附件、来源扩展字段和时间的原始字面值仍可按事件回读。新增可筛选属性时需要声明标量类型和索引。原生列使用普通字符串和整数。少数含控制字符、保留前缀或特殊转义的标识符使用可逆编码，结构化过滤会自动处理。</p>
+<p>首次访问带有旧 <code>events.sqlite</code> 的工作区时，zg 只读导入旧库，使用 zvec 的进度记录恢复中断的导入。后续写入进入 zvec。工作区锁与临时撤销日志保护跨行提交。原 SQLite 留作历史副本，其中的数据遵循原副本的保留策略。</p>
+<p><strong>实测。</strong> 在新目录写入 1,100 条工具消息，叠加会话、人物、调用 ID、顺序和时间条件后，词法、向量、混合三种查询都只返回目标消息。向量回执的 <code>visible_parts</code> 为 1。更正人物后，三种查询在最新快照都返回空，指定旧快照均能取回修订 1。工作区内没有生成 SQLite 文件。</p>
+<p>另对 LongMemEval 和 LoCoMo 共 969 条真实历史事件做只读迁移。在 6 个原题与 2 次带字段过滤的本地 Potion 混合查询中，旧版与 zvec 版的两路候选、融合候选、131 个投递引用及其顺序、最终 context 正文均一致。两套原始 SQLite 的 SHA-256 保持一致。这里验证检索等价性，上一轮问答分数继续作为原运行记录。<a href="../../../benchmarks/session-memory/artifacts/history-zvec-scalars-v1/summary.json">新写入与过滤回执</a>　<a href="../../../benchmarks/session-memory/artifacts/native-history-zvec-migration-v1/summary.json">迁移前后逐题对照</a></p>
+<p>对已经迁好的 LoCoMo 工作区，再交替用旧版和新版各执行 3 次相同的本地 Potion 混合查询。每次都启动一个新 CLI 进程，全部复用向量。无字段过滤时，中位耗时为 SQLite 0.306 秒、zvec 1.111 秒；指定会话、角色和人物后为 0.292 秒、0.561 秒。两组各用一个请求，每次回读结果相同。这是本机 debug 构建的端到端时间，包含打开集合与启动模型的开销。<a href="../../../benchmarks/session-memory/artifacts/history-zvec-scalars-v1/latency.json">各次耗时及二进制哈希</a></p>
+<p class="refs"><a href="../../crates/zg-engine/src/history/backend.rs">zvec schema 与原子提交</a><a href="../../crates/zg-engine/src/history/events.rs">过滤和修订可见性</a><a href="../../crates/zg-engine/src/history/legacy.rs">旧库导入</a></p></details><details><summary>可运行的写入、更正、搜索和回读示例</summary>
+<p>先从项目根目录进入 <code>rust</code> 构建，使 rustup 选中项目指定的工具链。以下脚本创建独立临时工作区，只使用本地词法索引，无需模型或 API key。示例使用 shell 和 Python 3。</p>
+<pre>(cd rust &amp;&amp; cargo build --locked -p zg)
+ZG="$PWD/rust/target/debug/zg"
+DEMO=$(mktemp -d)
+cd "$DEMO"
+cat &gt;events.jsonl &lt;&lt;'EVENTS'
+{"kind":"append","scope":"me","event_id":"bike","idempotency_key":"msg-1","session_instance":"s1","source_order":1,"role":"user","actor":"Kai","recorded_time":{"literal":"2026-01-01","precision":"day","origin":"source","normalized_unix_ms":1767225600000},"parts":[{"part_id":"body","kind":"text","text":"Helmet $120."}]}
+{"kind":"revise","scope":"me","event_id":"bike","idempotency_key":"msg-2","expected_revision":1,"session_instance":"s1","source_order":1,"role":"user","actor":"Kai","recorded_time":{"literal":"2026-01-01","precision":"day","origin":"source","normalized_unix_ms":1767225600000},"parts":[{"part_id":"body","kind":"text","text":"Helmet $125."}]}
+EVENTS
+"$ZG" --history stream --root "$PWD" --mode direct &lt;events.jsonl
+
+# 回看更正前的完整事件，text 为 Helmet $120.
+echo '{"scope":"me","branch":"main","event_id":"bike","as_of_seq":1}' |
+  "$ZG" --history get --root "$PWD" --mode direct
+
+# 读取新修订，限制说话人和源时间，向宿主留下完整搜索回执。
+echo '{"scope":"me","query":"helmet","min_seq":2,"filter":{"actor":"Kai","recorded_from_ms":1767225600000,"recorded_before_ms":1767312000000}}' |
+  "$ZG" --history search --root "$PWD" --mode direct &gt;result.json
+python3 -c 'import json; r=json.load(open("result.json")); print(json.dumps({"scope":"me","branch":"main","evidence":r["hits"][0]["evidence"]}))' |
+  "$ZG" --history read --root "$PWD" --mode direct</pre>
+<p>示例工作区中两次回执的 <code>visible_seq</code> 依次为 1、2，最终回读 <code>Helmet $125.</code>。后续业务应使用实际回执值。<code>get</code> 返回完整事件及部件，<code>read</code> 返回指定证据的 UTF-8 半开字节范围。更正提交完整新修订，并校验 <code>expected_revision</code>。重试同一请求复用同一幂等键。</p></details>
+<details><summary>时间、分支、删除与向量投影怎样选择</summary>
+<p><code>scope</code> 由受信宿主分配。<code>as_of_seq</code> 是 zg 在该分支可见的知识截点。<code>filter</code> 支持 <code>session_instance</code>、<code>role</code>、<code>actor</code> 和源记录时间 <code>[recorded_from_ms, recorded_before_ms)</code>，在两路排名前生效。有时间界限时要求来源提供 <code>normalized_unix_ms</code>，保留原始时间字面值和未知精度。消息提到的事件日期还需要单独建模。</p>
+<p>分支通过 <code>fork</code> 固定继承截点。编辑保留旧修订。<code>retract</code> 屏蔽事件后，旧快照也无法回读。<code>erase</code> 清除该库中事件可读取的正文和派生向量。已导出的 trace 和备份有各自的保留期限。</p>
+<pre>{"scope":"me","branch":"main","query":"Which helmet did I buy?","mode":"hybrid","embedding":"local/potion-retrieval-32m","vector_projection":"attributed","limit":20,"candidate_limit":100,"vector_reserve":0,"max_bytes":8192}</pre>
+<p>CLI 默认 <code>lexical</code>，也支持 <code>vector</code> 或 <code>hybrid</code>。<code>body</code> 是默认向量检索键。<code>attributed</code> 可在同一源片段前加紧凑的说话人、角色和时间。两套缓存独立，投递均保留源引用。<code>vector_reserve</code> 允许混合查询优先取向量高位候选。远端 embedding 还需要调用方显式设置 <code>allow_remote_history</code> 并已有该工作区、模型和目标 endpoint 的授权。</p>
+<p class="refs"><a href="../../crates/zg-engine/src/history/types.rs">事件协议与过滤字段</a><a href="../../crates/zg-engine/src/history/search.rs">检索与打包</a><a href="../../crates/zg/src/history.rs">CLI 协议</a></p></details>
+</section>
+<section id="see"><h2>从搜索回执到模型输入</h2>
+<p>CLI 搜索回执记录查询、快照、各路排序、融合排名、打包决定、<code>hits</code> 和 <code>context</code>。<code>max_bytes</code> 约束 <code>context</code> 的 UTF-8 正文字节数。每个 hit 的证据引用绑定 scope、分支、快照、事件修订、部件和字节范围。宿主可另保存最终模型请求，从而确认原话实际进入了提示词。工具侧单独能确认的是工具返回了什么。</p>
+<details><summary>让模型发现并调用两个只读 MCP 工具</summary>
+<p>宿主启动专用于该范围的 MCP server 前设置环境。<code>ZVEC_GREP_HISTORY_ROOT</code> 必须是已存在的绝对工作区目录，<code>ZVEC_GREP_HISTORY_SCOPE</code> 为非空范围，分支可省略，默认为 main。绑定属于服务进程，连接同一实例的客户端共享其绑定。在已经运行的服务上改变客户端环境不会重绑宿主。</p>
+<pre>ZVEC_GREP_HISTORY_ROOT="$PWD" ZVEC_GREP_HISTORY_SCOPE=me \
+  ZVEC_GREP_HISTORY_BRANCH=main zg --server run</pre>
+<p>配置后宿主将工具列表交给模型。<code>zvec_grep_search_history</code> 以原问题检索，默认本地 Potion 混合搜索，可选词法路径。模型工具输出包括快照、命中原话和证据引用。<code>zvec_grep_read_evidence</code> 使用该引用回查，单次范围最多 65,536 字节。写入、选择其他 scope 和授权远端由宿主管理。缺少有效绑定时，这两个工具不会出现在列表中。</p>
+<p class="refs"><a href="../../crates/zg-transport-mcp/src/history.rs">MCP 参数与返回值</a><a href="../../crates/zg-transport-mcp/src/lib.rs">工具注册及描述</a></p></details>
+<details><summary>预算允许时回读同一事件的正文和 caption</summary>
+<p>宿主将一次搜索返回的引用按排名传给 <code>zg --history context</code>。同一事件只处理一次。预算允许时按原来的部件顺序补齐文字，超过上限时保留能放下的已命中范围。整个请求无需调用 embedding。返回的 <code>decisions</code> 给出每个事件的种子排名、决策和投递范围。<code>max_bytes</code> 限制 UTF-8 正文字节，最终模型 token 预算由宿主核对。</p>
+<pre>python3 -c 'import json; r=json.load(open("result.json")); print(json.dumps({"scope":"me","snapshot":r["snapshot"],"seeds":[h["evidence"] for h in r["hits"]],"max_bytes":4096}))' |
+  "$ZG" --history context --root "$PWD" --mode direct</pre>
+</details>
+</section>
+<section id="measure"><h2>可复核的改进与退步</h2>
+<p>下表的原生 Potion 成绩和 10 万条容量数据采自上一轮 SQLite 实现，冻结 Qwen 重放来自更早的文件检索 trace。保留原运行口径，便于与后续 zvec 实测对照。</p>
+<table><thead><tr><th>实验与分母</th><th>全部标注事件覆盖</th><th>能推断什么</th></tr></thead><tbody>
+<tr><th>冻结 Qwen 路由重放<br>LongMemEval 479 / 500 题<br>LoCoMo 1,527 / 1,540 题</th><td data-label="全齐题数">LME 409 → 429<br>LoCoMo 999 → 1,081</td><td data-label="口径">冻结旧混合检索的候选和每题 token 上限，比较原打包与优先保留向量前十名。自行车题的 $120 头盔进入前二十。这组数据用于诊断排序截断。</td></tr>
+<tr><th>原生 history + Potion<br>固定 63 题</th><td data-label="全齐题数">LoCoMo 50 题中，旧文件基线 19，正文键 11，带属性键 15。LME 固定 12 题，三者分别为 10、11、11。</td><td data-label="口径">在相同的旧 Potion 每题 token 上限、最多 20 条源消息下对照。另列已分析过的自行车单题，三者均未召齐全部标注。样本按固定前缀抽取。</td></tr>
+</tbody></table>
+<p>原生 LoCoMo 的 15/50 表示每条标注事件都贡献了至少一段文字。若要求每条标注事件的正文与 caption 字节全部送达，带属性键为 <strong>9/50</strong>。两种口径能区分命中事件和送足证据。对照均为检索诊断，尚未用新上下文重跑 GPT 答题与判分。</p>
+<p><strong>真实原文回读将完整交付从 9/50 提高到 15/50。</strong> 在带属性投影的同一批搜索结果上，针对 63 道题的两个候选配置执行了 126 次原生 <code>context</code> 调用。按旧题逐题 token 上限计，LoCoMo 有 6 道题重新获得完整证据，没有题目因此丢失全齐。LongMemEval 仍为 11/12。旧方案在 LoCoMo 是 19/50。在 reserve=0 的对照里，三道剩余退步题的目标在两路已记录候选中出现，融合后分别排在第 23、27、23 位。另两题的目标未进入已记录的单路候选。回读只能补全已命中的事件。<a href="../../../benchmarks/session-memory/artifacts/native-history-context-v3/results.html">126 次实调用与逐题记录</a></p>
+<p>基于上述对照，原生 history 作为可选数据源使用。普通文件检索及已有基准线沿用原路径。下一项效果验证应控制语料、embedding 和最终 token 预算，对剩余五个候选失败做召回层对照，再考虑扩大到付费答题。自行车题两组原生回读都包含 Bell Zephyr 和车灯的 $40，但没有头盔的 $120 或车链的 $25。恢复同一事件的原文无法补上缺失的购买记录。Qwen 的授权和增量缓存链路已用本机兼容端点验证；它返回的测试向量仅用于接口验证。<a href="../../../benchmarks/session-memory/artifacts/history-implementation-r1/mock-qwen.json">本地 Qwen 协议回执</a></p>
+<p class="callout"><strong>长工具输出。</strong> 本机另写入一条 9,879 字节的工具结果，拆成 11 段。词法、纯向量和混合都将含 $120 的末段排第一，三个回执指向同一范围 <code>[9761, 9879)</code>，回读与原始字节相同。这个用例验证了证据可以定位到长消息末尾。</p>
+<details><summary>旧 SQLite 基线的 10 万条写入与本机开销</summary>
+<p>在单一 scope 内生成 500 个 session、10 万条带独立检索词的短消息。通过 <code>stream</code> 每批提交 1,000 条。100 批写入累计 22.18 秒，批次中位 210 毫秒，P95 为 273 毫秒。数据库约 108 MiB。每个规模各做 9 次新进程词法查询，包含 CLI 启动。1 千、1 万、10 万条时的中位耗时分别为 24、58、933 毫秒。10 万条时 P95 为 1.59 秒。第 100,001 次提交更正了最早的消息，持有回执即可查到新词，旧词匹配为零。</p>
+<p>使用本机 debug 构建，同机另有测试运行。这个测量覆盖单写者和词法路径，不能外推十万段向量的性能。当前向量路径会对可见语料进行精确打分，生产容量需单独验证。<a href="../../../benchmarks/session-memory/artifacts/history-capacity-r1/summary.json">容量测量</a>　<a href="../../../benchmarks/session-memory/artifacts/history-capacity-r1/receipts.jsonl.gz">写入与查询回执</a></p></details><p class="refs"><a href="../../../benchmarks/session-memory/artifacts/history-ablation-v2/results.html">冻结路由全量报告</a><a href="../../../benchmarks/session-memory/artifacts/native-history-body-v2-matched/results.html">正文投影对照</a><a href="../../../benchmarks/session-memory/artifacts/native-history-attributed-v2-matched/results.html">带属性投影对照</a><a href="../../../benchmarks/session-memory/artifacts/zg-history-semantic-l8jbrkjo/summary.json">长消息及缓存烟测</a></p>
+<details><summary>实验边界、逐题 trace 与复现入口</summary>
+<p>冻结 Qwen 实验使用原有 Qwen 检索和原始输入。原生实验用本地 Potion、当前 Rust 适配、独立工作区和新的投影。LoCoMo 每段对话固定选最早的五道合资格题，十段对话共 50 题。LME 固定前 12 题，另列自行车题，合计 63 道。不同方案的全齐数按各自共享上限比较。两种实验间还改变了模型、索引和打包，数值不能用来估计替换 embedding 的收益。金标用于回放后计分，检索器不读取它。</p>
+<p>当前向量路线扫描可见且通过过滤的正文片段，支持按修订增量缓存。大规模 ANN、推断事实的有效期、自动话题摘要及其问答收益属于后续工作。工作区日志、模型提示回执和 bench 金标具有不同的保留与访问边界。</p>
+<p class="refs"><a href="../../../benchmarks/session-memory/artifacts/history-ablation-v2/manifest.json">冻结输入清单</a><a href="../../../benchmarks/session-memory/artifacts/history-ablation-v2/lme-trace.jsonl.gz">LME 冻结 trace</a><a href="../../../benchmarks/session-memory/artifacts/history-ablation-v2/locomo-trace.jsonl.gz">LoCoMo 冻结 trace</a><a href="../../../benchmarks/session-memory/artifacts/native-history-attributed-v2/manifest.json">原生运行清单</a><a href="../../../benchmarks/session-memory/artifacts/native-history-attributed-v2/retrieval.jsonl.gz">原生检索回执</a><a href="../../../benchmarks/session-memory/artifacts/native-history-attributed-v2-matched/matched-traces.jsonl.gz">同预算逐题对照</a><a href="../../../benchmarks/session-memory/README.md">复现实验命令</a></p>
+<p>完整原生检索结果可通过 <code>bench.py import-history</code> 以独立后端 <code>zg-history</code> 导入固定版 OmniMemEval。宿主选择一个候选配置及 <code>search</code> 或 <code>context</code> 交付方式。导入验数据哈希、题序、源范围和回执，并要求全套题目，避免将 63 题诊断结果当正式成绩。后续可沿用原答题与判分提示。</p><p class="refs"><a href="../../../benchmarks/session-memory/artifacts/history-implementation-r1/README.diff">查看评测 README 的逐行 diff</a> <a href="../../../benchmarks/session-memory/artifacts/native-history-audit-v1/formal-smoke-verification.txt">本机模拟服务答题与判分接线验证</a></p>
+</details></section>
+</main><footer><a href="context-history.html">会话记忆长期设计与文献</a>　正文可离线阅读。实验附件链接指向本机工作区保留的原始记录。</footer></body></html>

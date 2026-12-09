@@ -1,6 +1,7 @@
 """Pinned OmniMemEval bridge. Only the explicit 'answer' phase calls LLMs."""
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from cachly_replay import RELEASES, prepare_archive, validate_archive
 from session_client import EMBEDDING
+import history_import
 
 HERE = Path(__file__).resolve().parent
 ARTIFACTS = HERE / "artifacts"
@@ -164,6 +166,13 @@ def run(args):
             search = out / f"cachly_{args.suite}_search_results.json"
             if not search.is_file() or digest(search) != previous["search_sha256"]:
                 raise SystemExit("Replay data changed. Import a fresh version.")
+        if args.backend == history_import.BACKEND:
+            search = out / f"{args.backend}_{args.suite}_search_results.json"
+            if (previous.get("retrieval") != "history-import" or not search.is_file()
+                    or digest(search) != previous.get("search_sha256")
+                    or digest(Path(history_import.__file__)) != previous.get("importer_sha256")):
+                raise SystemExit("History import changed. Import a fresh version.")
+            metadata.update({key:previous[key] for key in ("delivery","reserve","vector_projection","search_sha256")})
         for stage in ("ANSWER", "EVAL"):
             if config[f"{stage}_BASE_URL"].startswith("https://.cn-beijing."):
                 raise SystemExit("Missing DASHSCOPE_WORKSPACE_ID in the Qwen configuration.")
@@ -175,18 +184,25 @@ def run(args):
     # A fresh manifest for each phase prevents unintentional paid reruns.
     with (out / f"{args.phase}.json").open("x", encoding="utf-8") as f:
         json.dump(metadata, f, indent=2)
-    subprocess.run(cmd, cwd=OMNI, env=env, check=True)
+    view = history_import.answer_harness(OMNI) if args.backend == history_import.BACKEND else nullcontext(OMNI)
+    with view as cwd:
+        subprocess.run(cmd, cwd=cwd, env=env, check=True)
     if args.phase == "answer":
         # OmniMemEval removes all its step markers on successful completion.
         (out / ".answer_complete").touch()
     print(f"Results: {out}")
 
 
-def compare(suite, version, include_cachly):
+def compare(suite, version, include_cachly, include_history=False):
     """Read saved scores only. Reject incomplete runs and protocol mismatches."""
     rows = []
     reference = None
-    for backend in (["recent", "zg", "cachly"] if include_cachly else ["recent", "zg"]):
+    backends = ["recent", "zg"]
+    if include_cachly:
+        backends.append("cachly")
+    if include_history:
+        backends.append(history_import.BACKEND)
+    for backend in backends:
         out = OMNI / "results" / suite / f"{backend}-{version}"
         if not (out / ".answer_complete").is_file():
             raise SystemExit(f"Incomplete run: {out}")
@@ -218,15 +234,24 @@ def main():
     load = commands.add_parser("replay", help="Use official cachly retrieval only, without a service or key")
     load.add_argument("suite", choices=DATA)
     load.add_argument("--version", required=True)
+    history = commands.add_parser("import-history", help="Offline step-2 import of verified full native results")
+    history.add_argument("suite", choices=DATA)
+    history.add_argument("--version", required=True)
+    history.add_argument("--run", required=True, type=Path)
+    history.add_argument("--reserve", required=True, type=int)
+    history.add_argument("--delivery", required=True, choices=("search","context"))
+    history.add_argument("--context-run", type=Path)
     summary = commands.add_parser("compare", help="Compare saved results without model calls")
     summary.add_argument("suite", choices=DATA)
     summary.add_argument("--version", required=True)
     summary.add_argument("--cachly", action="store_true", help="Include the optional third arm")
+    summary.add_argument("--history", action="store_true", help="Include an imported native zg-history arm")
     for phase in ("retrieve", "answer"):
         sub = commands.add_parser(phase, help="Steps 1–2" if phase == "retrieve"
                                   else "Steps 3–6, consumes answer and judge API quota")
         sub.add_argument("suite", choices=DATA)
-        sub.add_argument("backend", choices=("recent", "zg", "cachly"))
+        backends = ("recent", "zg", "cachly")
+        sub.add_argument("backend", choices=backends+(history_import.BACKEND,) if phase=="answer" else backends)
         sub.add_argument("--version", required=True)
         sub.add_argument("--env", type=Path, default=HERE / ".env")
         if phase == "retrieve":
@@ -239,8 +264,13 @@ def main():
                 replay(suite)
     elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.version):
         parser.error("Use a simple alphanumeric version with optional hyphens or underscores.")
+    elif args.phase == "import-history":
+        try:
+            history_import.import_run(args, sys.modules[__name__])
+        except ValueError as exc:
+            parser.error(str(exc))
     elif args.phase == "compare":
-        compare(args.suite, args.version, args.cachly)
+        compare(args.suite, args.version, args.cachly, args.history)
     elif args.phase == "replay":
         replay(args.suite, args.version)
     else:

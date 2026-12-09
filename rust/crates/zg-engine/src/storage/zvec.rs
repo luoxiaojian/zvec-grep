@@ -16,7 +16,7 @@ pub(super) const WRITE_BATCH: usize = 1024;
 pub(super) const WAL_RECOVERY_REQUIRED: &str = "ZG.ENGINE.WAL_RECOVERY_REQUIRED";
 static INITIALIZED: OnceLock<Result<(), String>> = OnceLock::new();
 
-pub(super) fn initialize() -> EngineResult<()> {
+pub(crate) fn initialize() -> EngineResult<()> {
     match INITIALIZED.get_or_init(|| zvec_rust::initialize(None).map_err(|error| error.to_string()))
     {
         Ok(()) => Ok(()),
@@ -71,7 +71,7 @@ fn require_absolute_dictionary_path(parameter: &str, path: &str) -> EngineResult
     Ok(())
 }
 
-pub(super) fn open_collection(
+pub(crate) fn open_collection(
     path: &Path,
     schema: &CollectionSchema,
     read_only: bool,
@@ -142,7 +142,7 @@ fn native_path(path: &Path) -> EngineResult<&str> {
     })
 }
 
-pub(super) fn scalar(
+pub(crate) fn scalar(
     schema: &mut CollectionSchema,
     name: &str,
     data_type: DataType,
@@ -201,7 +201,7 @@ pub(super) fn fetch_map(
     Ok(result)
 }
 
-pub(super) fn write_docs(
+pub(crate) fn write_docs(
     collection: &Collection,
     docs: &[Doc],
     operation: &str,

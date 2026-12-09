@@ -111,6 +111,8 @@ pub enum CommandLine {
     Index(IndexArgs),
     /// Show workspace and index status.
     Status(StatusArgs),
+    /// Maintain scoped, revisioned conversation events and search their source evidence.
+    History(HistoryArgs),
     /// Manage the resident MCP daemon.
     Server(ServerArgs),
     /// Configure provider credentials, model defaults, and full-text analysis.
@@ -128,6 +130,28 @@ pub enum CommandLine {
     Help(HelpArgs),
     /// Print the installed version.
     Version,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    #[arg(value_enum)]
+    pub action: HistoryAction,
+    #[arg(long)]
+    pub root: Option<PathBuf>,
+    #[arg(long)]
+    pub mode: Option<ClientMode>,
+    #[arg(long, env = "ZVEC_GREP_HOME")]
+    pub home: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub enum HistoryAction {
+    Context,
+    Stream,
+    Apply,
+    Get,
+    Search,
+    Read,
 }
 
 #[derive(Debug, Args)]
@@ -837,6 +861,12 @@ pub enum CliPlan {
         prompt_for_missing_index: bool,
         output: OutputOptions,
     },
+    History {
+        action: HistoryAction,
+        root: PathBuf,
+        mode: ClientMode,
+        home: Option<PathBuf>,
+    },
     Index {
         mode: ClientMode,
         home: Option<PathBuf>,
@@ -1071,6 +1101,12 @@ impl Cli {
             CommandLine::Callers(args) => relationship_plan(args, &current_dir, Direction::In),
             CommandLine::Callees(args) => relationship_plan(args, &current_dir, Direction::Out),
             CommandLine::Query(args) => query_plan(args, current_dir),
+            CommandLine::History(args) => Ok(CliPlan::History {
+                action: args.action,
+                root: resolve_from(&current_dir, args.root.as_deref()),
+                mode: resolve_client_mode(args.mode)?,
+                home: args.home,
+            }),
             CommandLine::Index(args) => index_plan(args, &current_dir),
             CommandLine::Status(args) => Ok(CliPlan::Status {
                 mode: resolve_client_mode(args.mode)?,
@@ -1110,6 +1146,7 @@ impl Cli {
 
 fn action_for_flag(value: &OsStr) -> Option<&'static str> {
     match value.to_str()? {
+        "--history" => Some("history"),
         "--index" => Some("index"),
         "--callers" => Some("callers"),
         "--callees" => Some("callees"),

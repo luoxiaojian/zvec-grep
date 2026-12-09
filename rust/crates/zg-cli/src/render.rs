@@ -393,6 +393,7 @@ pub fn help_text(topic: Option<&str>) -> Result<String, HelpTopicError> {
         Some("status") => STATUS_HELP,
         Some("config") => CONFIG_HELP,
         Some("auth") => AUTH_HELP,
+        Some("history") => HISTORY_HELP,
         Some("server") => SERVER_HELP,
         Some("install") => INSTALL_HELP,
         Some("uninstall") => UNINSTALL_HELP,
@@ -424,6 +425,29 @@ fn main_help() -> String {
     )
 }
 
+const HISTORY_HELP: &str = r#"Usage:
+  zg --history apply|stream|get|search|read|context [--root DIR] [--mode auto|direct|server]
+
+Use stdin for requests and stdout for JSON receipts or results.
+apply accepts one event or an ordered array, committed in one transaction.
+stream accepts successive JSON events or batches (e.g. JSONL) and flushes a
+receipt after every committed document. Replays reuse the idempotency key.
+get returns a complete event, including metadata, by scope, branch and event_id.
+search uses the named scope and branch (main by default). read accepts the
+same scope and branch plus an evidence reference returned by search.
+context takes scope, branch, snapshot, seeds (ordered evidence references) and
+max_bytes. It fills in whole cited events when they fit the byte budget.
+
+Examples:
+  echo '{"scope":"notes","kind":"append","event_id":"m1","session_instance":"s1","source_order":1,"role":"user","idempotency_key":"m1-v1","parts":[{"part_id":"p1","kind":"text","text":"I paid $120 for the helmet."}]}' | zg --history apply
+  echo '{"scope":"notes","query":"helmet","mode":"lexical"}' | zg --history search
+
+Store: .zvec-grep/history/events.zvec in the explicit workspace root.
+Use the search filter object to match indexed event, session, role, actor,
+reply or tool-call identifiers and source-order or recorded-time ranges.
+A semantic search can select an embedding. Workspace authorization is required
+for remote models in addition to explicit history opt-in."#;
+
 const MAIN_HELP_BODY: &str = r#"Usage:
   zg <query> [options]
   zg --<management-command> [options]
@@ -438,6 +462,7 @@ Relationships:
 
 Management:
   --index        Build, rebuild, or drop the workspace index
+  --history      Write conversation events, search a snapshot, or read cited evidence
   --status       Show workspace and index status
   --config       Configure provider credentials, embedding models, and FTS defaults
   --auth         Manage Workspace Remote Embedding authorization
@@ -1096,6 +1121,9 @@ Qwen credential aliases:
   QWEN_API_KEY       Qwen credential fallback after DASHSCOPE_API_KEY
 
 State:
+  ZVEC_GREP_HISTORY_ROOT            Absolute history workspace for a dedicated MCP server
+  ZVEC_GREP_HISTORY_SCOPE           Host-authorized scope shared by clients of that server
+  ZVEC_GREP_HISTORY_BRANCH          Bound history branch (default main)
   ZVEC_GREP_HOME                    Runtime and daemon state directory; Workspace indexes stay under <root>/.zvec-grep
 
 Advanced:

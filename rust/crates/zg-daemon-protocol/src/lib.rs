@@ -15,6 +15,7 @@ use zg_engine::api::{
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "request")]
 pub enum DaemonCommand {
+    History(zg_engine::history::HistoryOptions),
     IndexSetup(zg_engine::api::index::setup::IndexSetupOptions),
     Context(ContextOptions),
     Callers(RelationshipOptions),
@@ -45,6 +46,7 @@ pub enum IndexStreamEvent {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "reply")]
 pub enum DaemonReply {
+    History(zg_engine::history::HistoryReply),
     IndexSetup(zg_engine::api::index::setup::IndexSetup),
     Context(Box<DaemonContextReply>),
     Callers(RelationshipResult),

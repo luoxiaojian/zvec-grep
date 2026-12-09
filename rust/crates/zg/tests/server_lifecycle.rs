@@ -1,3 +1,5 @@
+#[path = "server_lifecycle/history.rs"]
+mod history;
 #[path = "server_lifecycle/http_models.rs"]
 mod http_models;
 #[path = "server_lifecycle/mcp_parity.rs"]

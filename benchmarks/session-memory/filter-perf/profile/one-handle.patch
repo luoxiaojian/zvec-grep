@@ -1,0 +1,117 @@
+--- a/crates/zg-engine/src/history/store.rs
++++ b/crates/zg-engine/src/history/store.rs
+@@ -14,23 +14,63 @@
+ };
+ pub(super) use lexical::{lexical_rows, terms};
+ 
++// Diagnostic build only. A private, quiescent fixture can keep the same native
++// handle until the request ends. The switch applies to this process only.
++pub(super) enum Handle<'a> {
++    PerStage(Backend),
++    PerRequest(std::sync::MutexGuard<'a, Option<Backend>>),
++}
++
++impl std::ops::Deref for Handle<'_> {
++    type Target = Backend;
++    fn deref(&self) -> &Backend {
++        match self {
++            Self::PerStage(db) => db,
++            Self::PerRequest(guard) => guard.as_ref().expect("initialized benchmark handle"),
++        }
++    }
++}
++impl std::ops::DerefMut for Handle<'_> {
++    fn deref_mut(&mut self) -> &mut Backend {
++        match self {
++            Self::PerStage(db) => db,
++            Self::PerRequest(guard) => guard.as_mut().expect("initialized benchmark handle"),
++        }
++    }
++}
++
+ pub(crate) struct HistoryStore {
+     path: PathBuf,
++    shared: std::sync::Mutex<Option<Backend>>,
++    reuse: bool,
+ }
+ 
+ impl HistoryStore {
+     pub fn new(path: &Path) -> Self {
+         Self {
+             path: path.to_owned(),
+-        }
+-    }
+-
+-    // Open only for a synchronous operation. Release the lock before embedding;
+-    // an interrupted migration must be resumed before any rows are exposed.
+-    pub(super) fn backend(&self) -> HistoryResult<Backend> {
+-        let mut db = Backend::open(&self.path)?;
+-        legacy::migrate_if_needed(&mut db, &self.path.with_file_name("events.sqlite"))?;
+-        Ok(db)
++            shared: std::sync::Mutex::new(None),
++            reuse: std::env::var_os("ZG_BENCHMARK_SINGLE_HANDLE").as_deref() == Some(std::ffi::OsStr::new("1")),
++        }
++    }
++
++    pub(super) fn backend(&self) -> HistoryResult<Handle<'_>> {
++        let mut handle = if self.reuse {
++            // The runner marks only its newly copied workspace. This build
++            // holds the storage lock during model awaits in the single-handle arm.
++            if !self.path.with_file_name("filter-perf-disposable").is_file() {
++                return Err(HistoryError::Invalid("single-handle experiment requires a disposable fixture".into()));
++            }
++            let mut guard = self.shared.lock().map_err(|_| HistoryError::Storage("profile lock poisoned".into()))?;
++            if guard.is_none() {
++                *guard = Some(Backend::open(&self.path)?);
++            }
++            Handle::PerRequest(guard)
++        } else {
++            Handle::PerStage(Backend::open(&self.path)?)
++        };
++        legacy::migrate_if_needed(&mut handle, &self.path.with_file_name("events.sqlite"))?;
++        Ok(handle)
+     }
+ 
+     #[cfg(test)]
+@@ -39,12 +79,12 @@
+     }
+ 
+     pub fn apply_batch(&mut self, events: &[EventEnvelope]) -> HistoryResult<Vec<WriteReceipt>> {
+-        events::apply_batch(&mut self.backend()?, events)
++        events::apply_batch(&mut *self.backend()?, events)
+     }
+ 
+     pub fn snapshot(&self, scope: &str, branch: &str, cutoff: Option<i64>) -> HistoryResult<i64> {
+         let _stage = crate::history::timing::Span::start("store.snapshot");
+-        events::snapshot(&self.backend()?, scope, branch, cutoff)
++        events::snapshot(&*self.backend()?, scope, branch, cutoff)
+     }
+ 
+     pub fn event(
+@@ -54,7 +94,7 @@
+         snapshot: i64,
+         id: &str,
+     ) -> HistoryResult<HistoryMessage> {
+-        events::event(&self.backend()?, scope, branch, snapshot, id)
++        events::event(&*self.backend()?, scope, branch, snapshot, id)
+     }
+ 
+     #[cfg(test)]
+@@ -129,7 +169,7 @@
+     ) -> HistoryResult<Vec<(HistoryMessage, String, f64)>> {
+         let _stage = crate::history::timing::Span::start("store.lexical_parts_filtered");
+         lexical::search(
+-            &self.backend()?,
++            &*self.backend()?,
+             scope,
+             branch,
+             snapshot,
+@@ -147,7 +187,7 @@
+         revisions: &[(String, i64)],
+     ) -> HistoryResult<()> {
+         let _stage = crate::history::timing::Span::start("store.verify_revisions");
+-        events::verify_revisions(&self.backend()?, scope, branch, snapshot, revisions)
++        events::verify_revisions(&*self.backend()?, scope, branch, snapshot, revisions)
+     }
+ 
+     pub fn read(&self, scope: &str, branch: &str, evidence: &EvidenceRef) -> HistoryResult<String> {

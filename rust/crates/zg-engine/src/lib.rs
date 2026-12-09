@@ -11,6 +11,7 @@ mod domain;
 mod error;
 mod extraction;
 mod file_selection;
+pub mod history;
 mod lexical;
 mod models;
 mod pipelines;
@@ -56,6 +57,17 @@ impl ZvecGrep {
         Self {
             service: service::EngineService::new(),
         }
+    }
+
+    /// Applies a host event batch, searches a scoped snapshot, or reads a cited source span.
+    pub async fn history(
+        &self,
+        options: history::HistoryOptions,
+    ) -> EngineResult<history::HistoryReply> {
+        self.service
+            .history(options)
+            .await
+            .map_err(|error| error.report_here())
     }
 
     pub async fn context(&self, options: ContextOptions) -> EngineResult<ContextResult> {

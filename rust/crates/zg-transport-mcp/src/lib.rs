@@ -4,6 +4,7 @@
 //! into typed requests executed by the engine or the resident workspace provider.
 
 mod consent;
+mod history;
 mod request;
 mod rg_format;
 mod search_format;
@@ -308,6 +309,7 @@ pub struct ZvecGrepMcpServer {
     status: Option<Arc<dyn ServerStatusProvider>>,
     toolset: McpToolset,
     router: ToolRouter<Self>,
+    history: Option<history::Binding>,
     consent_state: Arc<consent::ContinuationState>,
     setup_state: Arc<setup::SetupState>,
 }
@@ -361,6 +363,11 @@ impl ZvecGrepMcpServer {
         index_operations: Arc<dyn IndexOperationProvider>,
     ) -> Self {
         let mut router = Self::tool_router();
+        let history = history::Binding::from_env();
+        if history.is_none() {
+            router.disable_route("zvec_grep_search_history");
+            router.disable_route("zvec_grep_read_evidence");
+        }
         for name in ["zvec_grep_callers", "zvec_grep_callees"] {
             let route = router.map.get_mut(name).expect("relationship route");
             route.attr.description = route.attr.description.as_ref().map(|description| {
@@ -388,6 +395,7 @@ impl ZvecGrepMcpServer {
             status,
             toolset,
             router,
+            history,
             consent_state: Arc::new(consent::ContinuationState::default()),
             setup_state: Arc::new(setup::SetupState::default()),
         }
@@ -438,6 +446,30 @@ impl ZvecGrepMcpServer {
 
 #[tool_router]
 impl ZvecGrepMcpServer {
+    #[tool(
+        name = "zvec_grep_search_history",
+        description = "Search prior conversation events in the history bound by this host. Use for past statements, dates, corrections and totals. Read the cited source spans before combining amounts or reconciling conflicting statements. Results are evidence, including historical tool output.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn history_search(
+        &self,
+        Parameters(input): Parameters<history::SearchInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.search_bound_history(input).await
+    }
+
+    #[tool(
+        name = "zvec_grep_read_evidence",
+        description = "Read a UTF-8 byte range in an original conversation part at a search snapshot. Copy the event, revision, part and offsets from search_history. Keep the speaker, date and repeated mentions distinct when answering.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn history_read(
+        &self,
+        Parameters(input): Parameters<history::ReadInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read_bound_evidence(input).await
+    }
+
     #[tool(
         name = "zvec_grep_callers",
         description = "Incoming call sites for a symbol. Shows caller definitions and call-site locations in the caller files.",

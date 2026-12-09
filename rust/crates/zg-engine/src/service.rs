@@ -48,6 +48,72 @@ impl EngineService {
         }
     }
 
+    pub(crate) async fn history(
+        &self,
+        options: crate::history::HistoryOptions,
+    ) -> crate::EngineResult<crate::history::HistoryReply> {
+        use crate::history::{HistoryOperation, HistoryReply};
+        self.ensure_open()?;
+        options.check_request_size()?;
+        let root = options.root;
+        // Canonical event reads and writes run off the async executor. Each request owns its connection.
+        let join_error = |error| EngineError::internal(format!("history worker failed: {error}"));
+        match options.operation {
+            HistoryOperation::Search(search) => {
+                let (root, mut store) =
+                    tokio::task::spawn_blocking(move || crate::history::open(&root, false))
+                        .await
+                        .map_err(join_error)??;
+                let result =
+                    crate::history::search::search(&self.models, &root, &mut store, &search)
+                        .await?;
+                Ok(HistoryReply::Found(Box::new(result)))
+            }
+            operation => tokio::task::spawn_blocking(move || match operation {
+                HistoryOperation::Apply(events) => {
+                    if events.is_empty() {
+                        return Err(EngineError::invalid_argument("empty history batch"));
+                    }
+                    let (_, mut store) = crate::history::open(&root, true)?;
+                    Ok(HistoryReply::Applied {
+                        receipts: store.apply_batch(&events)?,
+                    })
+                }
+                HistoryOperation::Context(request) => {
+                    let (_, store) = crate::history::open(&root, false)?;
+                    Ok(HistoryReply::Assembled(crate::history::assembly::assemble(
+                        &store, &request,
+                    )?))
+                }
+                HistoryOperation::Get {
+                    scope,
+                    branch,
+                    as_of_seq,
+                    event_id,
+                } => {
+                    let (_, store) = crate::history::open(&root, false)?;
+                    let snapshot = store.snapshot(&scope, &branch, as_of_seq)?;
+                    let event = store.event(&scope, &branch, snapshot, &event_id)?;
+                    Ok(HistoryReply::Event {
+                        event: Box::new(event),
+                    })
+                }
+                HistoryOperation::Read {
+                    scope,
+                    branch,
+                    evidence,
+                } => {
+                    let (_, store) = crate::history::open(&root, false)?;
+                    let text = store.read(&scope, &branch, &evidence)?;
+                    Ok(HistoryReply::Evidence { evidence, text })
+                }
+                HistoryOperation::Search(_) => unreachable!("search handled above"),
+            })
+            .await
+            .map_err(join_error)?,
+        }
+    }
+
     /// Retrieves context from an index or, when `rg` is enabled, embedded ripgrep.
     ///
     /// # Errors

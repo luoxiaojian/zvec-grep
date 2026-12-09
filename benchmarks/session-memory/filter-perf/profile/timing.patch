@@ -1,0 +1,222 @@
+--- a/crates/zg-engine/src/history/backend.rs
++++ b/crates/zg-engine/src/history/backend.rs
+@@ -9,7 +9,8 @@
+ };
+ 
+ use serde::{Deserialize, Serialize};
+-use zvec_rust::{Collection, CollectionSchema, DataType, Doc, SearchQuery};
++use super::timing::{Span, TimedCollection};
++use zvec_rust::{ CollectionSchema, DataType, Doc, SearchQuery};
+ 
+ use super::types::{HistoryError, HistoryResult};
+ use crate::{storage::zvec, utils};
+@@ -245,7 +246,7 @@
+ 
+ pub(super) struct Backend {
+     // Fields drop in declaration order. The native handle must close before unlocking.
+-    collection: Collection,
++    collection: TimedCollection,
+     journal: PathBuf,
+     pending: bool,
+     _lock: File,
+@@ -253,6 +254,7 @@
+ 
+ impl Backend {
+     pub fn open(path: &Path) -> HistoryResult<Self> {
++        let _stage = crate::history::timing::Span::start("backend.open");
+         let parent = path
+             .parent()
+             .ok_or_else(|| storage("history collection requires a directory"))?;
+@@ -265,9 +267,9 @@
+             .read(true)
+             .write(true)
+             .open(lock_path)?;
+-        lock.lock()?;
+-        zvec::initialize().map_err(storage)?;
+-        let schema = schema()?;
++        { let _span = Span::start("file.lock"); lock.lock()?; }
++        { let _span = Span::start("native.initialize"); zvec::initialize().map_err(storage)?; }
++        let schema = { let _span = Span::start("schema.build"); schema()? };
+         let journal = path.with_added_extension("undo");
+         let recovering = utils::file_exists(&journal).map_err(storage)?;
+         // Publish a fully initialized directory, even if a first writer dies while
+@@ -286,7 +288,8 @@
+             fs::rename(&staging, path)?;
+             utils::sync_directory(parent).map_err(storage)?;
+         }
+-        let collection = zvec::open_collection(path, &schema, false).map_err(storage)?;
++        let collection = { let _span = Span::start("native.open"); zvec::open_collection(path, &schema, false).map_err(storage)? };
++        let schema_span = Span::start("schema.validate");
+         let actual = collection.schema().map_err(storage)?;
+         if actual.name() != schema.name()
+             || !META
+@@ -298,8 +301,9 @@
+         {
+             return Err(storage("incompatible native history collection schema"));
+         }
++        drop(schema_span);
+         let mut backend = Self {
+-            collection,
++            collection: TimedCollection(Some(collection)),
+             journal,
+             pending: false,
+             _lock: lock,
+--- a/crates/zg-engine/src/history/events.rs
++++ b/crates/zg-engine/src/history/events.rs
+@@ -308,6 +308,7 @@
+     kind: &str,
+     extra: Option<&str>,
+ ) -> HistoryResult<Vec<Row>> {
++        let _stage = crate::history::timing::Span::start("events.visible_rows");
+     filter.validate()?;
+     let ancestry = db.ancestry(scope, branch, snapshot)?;
+     let mut conditions = vec![lineage_filter(scope, kind, &ancestry)];
+@@ -364,6 +365,7 @@
+     snapshot: i64,
+     revisions: &[(String, i64)],
+ ) -> HistoryResult<()> {
++        let _stage = crate::history::timing::Span::start("events.verify_revisions");
+     let ancestry = db.ancestry(scope, branch, snapshot)?;
+     let ids = revisions
+         .iter()
+--- a/crates/zg-engine/src/history/mod.rs
++++ b/crates/zg-engine/src/history/mod.rs
+@@ -2,6 +2,7 @@
+ 
+ pub mod assembly;
+ mod backend;
++mod timing;
+ mod events;
+ mod legacy;
+ mod lexical;
+--- a/crates/zg-engine/src/history/search.rs
++++ b/crates/zg-engine/src/history/search.rs
+@@ -283,6 +283,7 @@
+     store: &mut HistoryStore,
+     request: &HistorySearch,
+ ) -> EngineResult<HistorySearchResult> {
++        let _stage = crate::history::timing::Span::start("engine.search");
+     request.validate()?;
+     let snapshot = store.snapshot(&request.scope, &request.branch, request.as_of_seq)?;
+     if request.min_seq.is_some_and(|required| snapshot < required) {
+--- a/crates/zg-engine/src/history/search/vector.rs
++++ b/crates/zg-engine/src/history/search/vector.rs
+@@ -116,14 +116,17 @@
+     if parts.is_empty() {
+         return Ok((Vec::new(), trace));
+     }
++    let prepare_span = crate::history::timing::Span::start("model.prepare");
+     model
+         .prepare(EmbeddingPrepareOptions::default(), None)
+         .await
+         .map_err(ModelError::into_engine_error)?;
++    drop(prepare_span);
+     let (query, shortened) = bounded_input(
+         &request.query,
+         model.info().max_input_tokens().unwrap_or(usize::MAX),
+     );
++    let query_span = crate::history::timing::Span::start("model.query_embed");
+     let query_result = model
+         .embed(
+             &[vec![Content::Text(query.into())]],
+@@ -135,6 +138,7 @@
+         )
+         .await
+         .map_err(ModelError::into_engine_error)?;
++    drop(query_span);
+     trace.shortened_inputs = usize::from(shortened || !query_result.truncated.is_empty());
+     let query = query_result
+         .vectors
+--- a/crates/zg-engine/src/history/store.rs
++++ b/crates/zg-engine/src/history/store.rs
+@@ -43,6 +43,7 @@
+     }
+ 
+     pub fn snapshot(&self, scope: &str, branch: &str, cutoff: Option<i64>) -> HistoryResult<i64> {
++        let _stage = crate::history::timing::Span::start("store.snapshot");
+         events::snapshot(&self.backend()?, scope, branch, cutoff)
+     }
+ 
+@@ -73,6 +74,7 @@
+         snapshot: i64,
+         filter: &HistoryFilter,
+     ) -> HistoryResult<Vec<HistoryMessage>> {
++        let _stage = crate::history::timing::Span::start("store.messages_filtered");
+         let db = self.backend()?;
+         let selected =
+             events::visible_rows(&db, scope, branch, snapshot, filter, "revision", None)?;
+@@ -125,6 +127,7 @@
+         limit: usize,
+         filter: &HistoryFilter,
+     ) -> HistoryResult<Vec<(HistoryMessage, String, f64)>> {
++        let _stage = crate::history::timing::Span::start("store.lexical_parts_filtered");
+         lexical::search(
+             &self.backend()?,
+             scope,
+@@ -143,6 +146,7 @@
+         snapshot: i64,
+         revisions: &[(String, i64)],
+     ) -> HistoryResult<()> {
++        let _stage = crate::history::timing::Span::start("store.verify_revisions");
+         events::verify_revisions(&self.backend()?, scope, branch, snapshot, revisions)
+     }
+ 
+@@ -172,6 +176,7 @@
+         profile: &str,
+         keys: &[VectorKey],
+     ) -> HistoryResult<HashMap<VectorKey, Vec<f32>>> {
++        let _stage = crate::history::timing::Span::start("store.cached_vectors");
+         let db = self.backend()?;
+         let states = db.get_many(
+             &keys
+--- /dev/null
++++ b/crates/zg-engine/src/history/timing.rs
+@@ -0,0 +1,48 @@
++//! Wall-clock intervals for this benchmark-only build.
++use std::{ops::Deref, sync::OnceLock, time::Instant};
++use zvec_rust::{Collection, Doc, SearchQuery};
++
++static ORIGIN: OnceLock<Instant> = OnceLock::new();
++
++pub(super) struct Span(&'static str, Instant);
++
++impl Span {
++    pub(super) fn start(name: &'static str) -> Self {
++        ORIGIN.get_or_init(Instant::now);
++        Self(name, Instant::now())
++    }
++}
++
++impl Drop for Span {
++    fn drop(&mut self) {
++        let stop = Instant::now();
++        let origin = *ORIGIN.get().expect("started clock");
++        eprintln!("ZG_PERF {} {} {}", self.0, (self.1 - origin).as_nanos(), (stop - origin).as_nanos());
++    }
++}
++
++// Keep the original implicit Collection::drop behavior and field drop order.
++pub(super) struct TimedCollection(pub(super) Option<Collection>);
++
++impl Deref for TimedCollection {
++    type Target = Collection;
++    fn deref(&self) -> &Collection { self.0.as_ref().expect("live native handle") }
++}
++
++impl Drop for TimedCollection {
++    fn drop(&mut self) {
++        let _span = Span::start("native.close");
++        drop(self.0.take());
++    }
++}
++
++impl TimedCollection {
++    pub(super) fn query(&self, request: &SearchQuery) -> zvec_rust::Result<Vec<Doc>> {
++        let _span = Span::start("native.query");
++        self.deref().query(request)
++    }
++    pub(super) fn fetch_with_options(&self, keys: &[&str], fields: Option<&[&str]>, vectors: bool) -> zvec_rust::Result<Vec<Doc>> {
++        let _span = Span::start("native.fetch");
++        self.deref().fetch_with_options(keys, fields, vectors)
++    }
++}
