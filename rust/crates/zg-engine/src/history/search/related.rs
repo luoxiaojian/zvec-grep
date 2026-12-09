@@ -199,7 +199,9 @@ pub(super) async fn rank(
     };
     let mut scores = Vec::with_capacity(keys.len());
     let batch_size = model.info().model().max_batch_size().min(64);
-    for block in keys.chunks(batch_size) {
+    // Native cache reads release the storage lock before any embedding call.
+    // Their bounded block size is independent of the provider HTTP batch limit.
+    for block in keys.chunks(128) {
         let mut rows = store
             .backend()?
             .get_many(&block.iter().map(|k| k.row_id.clone()).collect::<Vec<_>>())?;
@@ -208,11 +210,11 @@ pub(super) async fn rank(
             .filter(|k| !rows.contains_key(&k.row_id))
             .collect();
         trace.cached_keys += block.len() - missing.len();
-        if !missing.is_empty() {
-            let revisions = revisions(&missing, visible);
-            let snapshot = visible[missing[0].participants[0]].snapshot;
+        for batch in missing.chunks(batch_size) {
+            let revisions = revisions(batch, visible);
+            let snapshot = visible[batch[0].participants[0]].snapshot;
             store.verify_revisions(&request.scope, &request.branch, snapshot, &revisions)?;
-            let inputs = missing
+            let inputs = batch
                 .iter()
                 .map(|k| vec![Content::Text(k.text.clone())])
                 .collect::<Vec<_>>();
@@ -227,7 +229,7 @@ pub(super) async fn rank(
                 )
                 .await
                 .map_err(ModelError::into_engine_error)?;
-            if result.vectors.len() != missing.len()
+            if result.vectors.len() != batch.len()
                 || result.vectors.iter().any(|v| {
                     v.len() != model.info().dimension() || !v.iter().all(|n| n.is_finite())
                 })
@@ -240,8 +242,8 @@ pub(super) async fn rank(
             let mut db = store.backend()?;
             // One lock for the post-embedding visibility check and the cache write.
             events::verify_revisions(&db, &request.scope, &request.branch, snapshot, &revisions)?;
-            let mut fresh = Vec::with_capacity(missing.len());
-            for (k, data) in missing.into_iter().zip(result.vectors) {
+            let mut fresh = Vec::with_capacity(batch.len());
+            for (k, data) in batch.iter().zip(result.vectors) {
                 let [j, i] = k.participants;
                 fresh.push(Row {
                     id: k.row_id.clone(),
