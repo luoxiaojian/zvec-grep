@@ -131,7 +131,28 @@ fn hybrid_protects_distinct_sources_and_preserves_their_fused_order() {
         ids(result),
         ["consensus", "duplicate", "lexical", "semantic"]
     );
+    req.related_turns = true;
+    assert_eq!(
+        ids(pack(&req, 42, candidates(), None)),
+        ["consensus", "duplicate", "lexical", "semantic"]
+    );
+    let with_related_vote = || {
+        let mut members = candidates();
+        members[0].related = Some(HistoryRelatedScore {
+            rank: 1,
+            score: 0.9,
+            relation: TurnRelation::Reply,
+            partner: "previous".into(),
+            partner_revision: 1,
+        });
+        members
+    };
+    let default_order = pack(&req, 42, with_related_vote(), None);
     req.vector_reserve = Some(0);
+    let explicit_fusion = pack(&req, 42, with_related_vote(), None);
+    assert_eq!(default_order.candidates, explicit_fusion.candidates);
+    assert_eq!(default_order.hits, explicit_fusion.hits);
+    req.related_turns = false;
     assert_eq!(
         ids(pack(&req, 42, candidates(), None)),
         ["consensus", "weak", "duplicate", "lexical"]

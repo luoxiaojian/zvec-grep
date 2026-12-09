@@ -80,7 +80,8 @@ pub struct HistorySearch {
     pub candidate_limit: usize,
     #[serde(default = "default_budget")]
     pub max_bytes: usize,
-    /// For hybrid searches, omit to protect leading sources from both routes.
+    /// In two-route hybrid searches, omit to protect leading sources. Related turns
+    /// add a third vote and use fused rank by default.
     /// An explicit count keeps the original vector-passage promotion (zero for plain RRF).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vector_reserve: Option<usize>,
@@ -448,6 +449,7 @@ fn pack(
         })
     });
     let primary = (request.mode == HistorySearchMode::Hybrid
+        && !(request.related_turns && members.iter().any(|member| member.related.is_some()))
         && request.vector_reserve.is_none()
         && request.limit >= 2)
         .then(|| hybrid_source_seeds(&members, request.limit));
