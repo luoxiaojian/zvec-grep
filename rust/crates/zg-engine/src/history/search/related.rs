@@ -310,7 +310,7 @@ pub(super) fn attach_votes(mut spans: SpanMap, partners: Vec<Member>) -> SpanMap
     // span (including other spans of this event) available for ordinary ranking and packing.
     let mut best = BTreeMap::<String, (f64, (PartKey, usize))>::new();
     for (key, span) in &spans {
-        let score = span.fusion();
+        let score = span.reciprocal_rank_score();
         if best
             .get(&span.evidence.event_id)
             .is_none_or(|(previous, _)| score > *previous)

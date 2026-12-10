@@ -394,3 +394,34 @@ fn filtered_tool_reply_resolves_the_winning_revision_on_each_branch() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].revision, Some(2));
 }
+
+#[test]
+fn query_idfs_follow_the_visible_filtered_corpus_before_top_k() {
+    let dir = tempdir().expect("workspace");
+    let mut db = HistoryStore::new(&dir.path().join("events.zvec"));
+    let mut other = append("other", "helmet bell");
+    other.role = Some("assistant".into());
+    db.apply_batch(&[append("a", "helmet"), append("b", "helmet bell"), other])
+        .expect("fixture");
+    let filter = HistoryFilter {
+        role: Some("user".into()),
+        ..HistoryFilter::default()
+    };
+    let out = db
+        .lexical_matches("u", "main", 3, "helmet bell absent", 1, &filter)
+        .expect("fixture");
+    assert_eq!(out.parts.len(), 1);
+    assert_eq!(out.parts[0].0.event_id, "b");
+    for (term, ratio) in [
+        ("helmet", 0.5_f64 / 2.5),
+        ("bell", 1.5 / 1.5),
+        ("absent", 2.5 / 0.5),
+    ] {
+        assert!((out.query_idfs("helmet bell absent")[term] - ratio.ln_1p()).abs() < 1e-12);
+    }
+    let past = db
+        .lexical_matches("u", "main", 1, "bell", 1, &filter)
+        .expect("fixture");
+    assert!(past.parts.is_empty());
+    assert!((past.query_idfs("bell")["bell"] - 3.0_f64.ln_1p()).abs() < 1e-12);
+}

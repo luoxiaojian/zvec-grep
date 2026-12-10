@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use zg_engine::history::{
     HistoryOperation, HistoryOptions, HistoryReply,
-    search::{HistorySearch, HistorySearchMode, HistoryVectorProjection},
+    search::{HistoryFusion, HistorySearch, HistorySearchMode, HistoryVectorProjection},
     types::{EvidenceRef, HistoryFilter},
 };
 
@@ -56,7 +56,19 @@ pub(super) struct SearchInput {
     /// Choose what the hybrid index embeds. Attributed includes speaker and recorded time.
     #[serde(default)]
     pub vector_projection: HistoryVectorProjection,
-    /// Override the default hybrid source selection. Zero uses unmodified reciprocal rank fusion.
+    /// Hybrid fusion: reciprocal_rank (default) or min_max (vector 0.70, lexical 0.30, related 0.25).
+    #[serde(default)]
+    pub fusion: HistoryFusion,
+    /// In min_max fusion add a small bonus for matching a rare query term in the passage.
+    #[serde(default)]
+    pub rare_term_boost: bool,
+    /// Percentage of min_max vector weight assigned to similarity with the whole source record.
+    #[serde(default)]
+    pub record_similarity_percent: u8,
+    /// Scan the ranked candidates for distinct event revisions until the output limit or budget is reached.
+    #[serde(default)]
+    pub unique_sources: bool,
+    /// Override default hybrid source selection. Zero uses unmodified fused order.
     pub vector_reserve: Option<usize>,
     /// Optional upper bound on the source sequence visible to this query.
     pub as_of_seq: Option<i64>,
@@ -93,6 +105,10 @@ impl ZvecGrepMcpServer {
         let binding = self.history_binding()?;
         let mut search = HistorySearch::new(binding.scope.clone(), input.query);
         search.related_turns = input.related_turns;
+        search.fusion = input.fusion;
+        search.rare_term_boost = input.rare_term_boost;
+        search.record_similarity_percent = input.record_similarity_percent;
+        search.unique_sources = input.unique_sources;
         search.branch.clone_from(&binding.branch);
         search.mode = match input.mode.unwrap_or(SearchMode::Hybrid) {
             SearchMode::Hybrid => HistorySearchMode::Hybrid,

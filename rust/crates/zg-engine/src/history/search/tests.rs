@@ -30,6 +30,8 @@ fn member(
         lexical: lexical.map(score),
         vector: vector.map(score),
         related: None,
+        rare_term_peak: None,
+        record_cosine: None,
     }
 }
 
@@ -323,4 +325,140 @@ fn body_and_attributed_inputs_share_only_source_spans_and_keep_distinct_caches()
         vector_profile(&model, HistoryVectorProjection::Attributed).expect("attributed profile");
     assert_ne!(body, attributed);
     assert_eq!(m.span(&(0..m.text.len())).text, "$120");
+}
+
+#[test]
+fn minmax_scores_use_raw_route_ranges_including_cost_direction_and_missing_routes() {
+    let mut req = HistorySearch::new("s".into(), "q".into());
+    req.mode = HistorySearchMode::Hybrid;
+    req.fusion = HistoryFusion::MinMax;
+    req.vector_reserve = Some(0);
+    req.related_turns = true;
+    let mut top_fts = member("a", "p", "rare keyword", Some(1), Some(3));
+    let mut consensus = member("b", "p", "all", Some(2), Some(2));
+    let mut dense = member("c", "p", "paraphrase", None, Some(1));
+    top_fts.lexical.as_mut().expect("fixture route").score = -12.;
+    top_fts.vector.as_mut().expect("fixture route").score = -0.8;
+    consensus.lexical.as_mut().expect("fixture route").score = -2.;
+    consensus.vector.as_mut().expect("fixture route").score = 0.;
+    dense.vector.as_mut().expect("fixture route").score = 0.8;
+    consensus.related = Some(HistoryRelatedScore {
+        rank: 1,
+        score: 0.45,
+        relation: TurnRelation::Adjacent,
+        partner: "z".into(),
+        partner_revision: 1,
+    });
+    let result = pack(&req, 42, vec![top_fts, consensus, dense], None);
+    let expected = [("c", 0.70), ("b", 0.35 + 0.25), ("a", 0.30)];
+    for (rank, (trace, (eid, score))) in result.candidates.iter().zip(expected).enumerate() {
+        assert_eq!(trace.evidence.event_id, eid);
+        assert!((trace.fusion_score - score).abs() < 1e-12);
+        assert_eq!(trace.fusion_rank, rank + 1);
+    }
+    let request: HistorySearch =
+        serde_json::from_str(r#"{"scope":"s","query":"q","fusion":"min_max"}"#).expect("fixture");
+    assert!(request.validate().is_err());
+    let original = HistorySearch::new("s".into(), "q".into());
+    let json = serde_json::to_value(&original).expect("fixture");
+    assert!(json.get("fusion").is_none());
+    assert!(json.get("unique_sources").is_none());
+}
+
+#[test]
+fn unique_sources_skips_delivered_events_and_accepts_shorter_passages_after_a_budget_miss() {
+    let mut req = HistorySearch::new("s".into(), "q".into());
+    req.unique_sources = true;
+    req.limit = 2;
+    req.candidate_limit = 4;
+    req.max_bytes = "user: ok\nuser: B".len();
+    let candidates = vec![
+        member("a", "p1", "too long for the available bytes", Some(1), None),
+        member("a", "p2", "ok", Some(2), None),
+        member("a", "p3", "x", Some(3), None),
+        member("b", "p1", "B", Some(4), None),
+        member("c", "p1", "C", Some(5), None),
+    ];
+    let result = pack(&req, 42, candidates, None);
+    assert_eq!(result.context, "user: ok\nuser: B");
+    let decisions: Vec<_> = result.candidates.iter().map(|c| c.decision).collect();
+    assert_eq!(
+        decisions,
+        [
+            HistoryPackDecision::ByteBudget,
+            HistoryPackDecision::Returned,
+            HistoryPackDecision::DuplicateSource,
+            HistoryPackDecision::Returned,
+            HistoryPackDecision::CandidateLimit,
+        ]
+    );
+}
+
+#[test]
+fn rare_term_bonus_counts_only_matching_terms_in_the_returned_span() {
+    let mut req = HistorySearch::new("s".into(), "common gadget missing".into());
+    req.mode = HistorySearchMode::Hybrid;
+    req.vector_reserve = Some(0);
+    req.rare_term_boost = true;
+    assert!(req.validate().is_err());
+    req.fusion = HistoryFusion::MinMax;
+    assert!(req.validate().is_ok());
+    let a = member("a", "p", "COMMON common; gadget elsewhere", None, Some(1));
+    let mut short = a.span(&(0..13));
+    short.vector = a.vector;
+    let mut candidates = vec![
+        short,
+        member("b", "p", "gadget", None, Some(2)),
+        member("c", "p", "unrelated", None, Some(3)),
+    ];
+    // A query term outside the result pool is the rarest one in this corpus.
+    let weights = BTreeMap::from([
+        ("common".into(), 1.),
+        ("gadget".into(), 3.),
+        ("missing".into(), 4.),
+    ]);
+    fusion::score_rare_terms(candidates.iter_mut(), &weights);
+    let result = pack(&req, 42, candidates, None);
+    let expected = [("b", 0.75), ("a", 0.25), ("c", 0.)];
+    for (c, (eid, feature)) in result.candidates.iter().zip(expected) {
+        assert_eq!(c.evidence.event_id, eid);
+        assert_eq!(c.rare_term_peak, Some(feature));
+        assert!((c.fusion_score - (0.70 + 0.10 * feature)).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn record_similarity_pools_each_revision_and_can_score_lexical_only_nominations() {
+    use super::record_similarity::RecordAccumulator;
+    let mut records = RecordAccumulator::new(&[1., 0.]);
+    records.add_part("a", 2, &[80., 0., 1., 0.]);
+    records.add_part("a", 2, &[0., 100.]);
+    records.add_part("b", 1, &[-1., 0.]);
+    records.add_part("zero", 1, &[0., 0.]);
+    records.add_part("cancel", 1, &[1., 0., -1., 0.]);
+    let scores = records.finish();
+    assert_eq!(scores.len(), 2);
+    assert_eq!(scores["a"].0, 2);
+    assert!((scores["a"].1 - 2. / 5.0_f64.sqrt()).abs() < 1e-12);
+    assert!((scores["b"].1 + 1.).abs() < 1e-12);
+    let mut req = HistorySearch::new("s".into(), "q".into());
+    req.record_similarity_percent = 25;
+    assert!(req.validate().is_err());
+    req.fusion = HistoryFusion::MinMax;
+    req.mode = HistorySearchMode::Hybrid;
+    req.vector_reserve = Some(0);
+    assert!(req.validate().is_ok());
+    let mut lexical = member("lex", "p", "keyword", Some(1), None);
+    lexical.record_cosine = Some(0.8);
+    let mut vector = member("vec", "p", "paraphrase", None, Some(1));
+    vector.record_cosine = Some(-0.2);
+    let mut missing = member("zero", "p", "empty vector", None, Some(2));
+    missing.vector.as_mut().expect("fixture vector").score = 0.;
+    let result = pack(&req, 42, vec![lexical, vector, missing], None);
+    let scores: Vec<_> = result.candidates.iter().map(|m| m.fusion_score).collect();
+    assert!((scores[0] - 0.525).abs() < 1e-12);
+    assert!((scores[1] - 0.475).abs() < 1e-12);
+    assert_eq!(scores[2], 0.);
+    req.record_similarity_percent = 101;
+    assert!(req.validate().is_err());
 }

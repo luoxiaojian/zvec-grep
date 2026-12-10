@@ -1,8 +1,11 @@
 //! Model selection, profile-specific passage caching and exact vector retrieval.
 use std::{collections::BTreeSet, path::Path};
 
-use super::related;
 use super::{HistorySearch, HistoryVectorProjection, HistoryVectorTrace, Member, passages::ranges};
+use super::{
+    record_similarity::{RecordAccumulator, RecordScores},
+    related,
+};
 use crate::{
     EngineError, EngineResult,
     api::index::{
@@ -88,13 +91,20 @@ pub(super) fn bounded_input(text: &str, max_bytes: usize) -> (&str, bool) {
     (&text[..end], end < text.len())
 }
 
+pub(super) struct VectorCandidates {
+    pub scored: Vec<(Member, f64)>,
+    pub partners: Vec<Member>,
+    pub trace: HistoryVectorTrace,
+    pub records: Option<RecordScores>,
+}
+
 pub(super) async fn vector_candidates(
     store: &mut HistoryStore,
     request: &HistorySearch,
     model: &ModelRuntimeLease,
     visible: Vec<HistoryMessage>,
     passage_budget: usize,
-) -> EngineResult<(Vec<(Member, f64)>, Vec<Member>, HistoryVectorTrace)> {
+) -> EngineResult<VectorCandidates> {
     let mut parts = Vec::new();
     for msg in &visible {
         for part in &msg.parts {
@@ -116,7 +126,12 @@ pub(super) async fn vector_candidates(
         embedded_passages: 0,
     };
     if parts.is_empty() {
-        return Ok((Vec::new(), Vec::new(), trace));
+        return Ok(VectorCandidates {
+            scored: Vec::new(),
+            partners: Vec::new(),
+            trace,
+            records: None,
+        });
     }
     model
         .prepare(EmbeddingPrepareOptions::default(), None)
@@ -142,6 +157,8 @@ pub(super) async fn vector_candidates(
         .vectors
         .first()
         .ok_or_else(|| EngineError::internal("missing query embedding"))?;
+    let mut records = (request.record_similarity_percent > 0 && !query.is_empty())
+        .then(|| RecordAccumulator::new(query));
     let mut scored = Vec::new();
     // Hold at most one block of cached document vectors in memory. Keep only the
     // leading scored spans across blocks; the source snapshot already defines visibility.
@@ -155,6 +172,7 @@ pub(super) async fn vector_candidates(
             passage_budget,
             &mut trace,
             &mut scored,
+            records.as_mut(),
         )
         .await?;
         scored.sort_by(|(a, x), (b, y)| {
@@ -189,7 +207,12 @@ pub(super) async fn vector_candidates(
     } else {
         Vec::new()
     };
-    Ok((scored, partners, trace))
+    Ok(VectorCandidates {
+        scored,
+        partners,
+        trace,
+        records: records.map(RecordAccumulator::finish),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -202,6 +225,7 @@ async fn score_block(
     passage_budget: usize,
     trace: &mut HistoryVectorTrace,
     scored: &mut Vec<(Member, f64)>,
+    mut records: Option<&mut RecordAccumulator<'_>>,
 ) -> EngineResult<()> {
     let keys: Vec<_> = parts.iter().map(Member::key).collect();
     let mut vectors = store.cached_vectors(&request.scope, &trace.profile, &keys)?;
@@ -292,6 +316,13 @@ async fn score_block(
             .get(key)
             .ok_or_else(|| EngineError::storage_failure("missing history passage vectors"))?;
         add_scored_passages(&parts[i], &spans[i], rows, model, query, scored)?;
+        if let Some(records) = records.as_deref_mut() {
+            records.add_part(
+                &parts[i].evidence.event_id,
+                parts[i].evidence.revision,
+                rows,
+            );
+        }
     }
     Ok(())
 }

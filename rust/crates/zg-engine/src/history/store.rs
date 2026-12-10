@@ -125,6 +125,20 @@ impl HistoryStore {
         limit: usize,
         filter: &HistoryFilter,
     ) -> HistoryResult<Vec<(HistoryMessage, String, f64)>> {
+        Ok(self
+            .lexical_matches(scope, branch, snapshot, query, limit, filter)?
+            .parts)
+    }
+
+    pub(super) fn lexical_matches(
+        &self,
+        scope: &str,
+        branch: &str,
+        snapshot: i64,
+        query: &str,
+        limit: usize,
+        filter: &HistoryFilter,
+    ) -> HistoryResult<lexical::LexicalMatches> {
         lexical::search(
             &self.backend()?,
             scope,

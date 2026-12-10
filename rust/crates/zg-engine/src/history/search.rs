@@ -1,5 +1,7 @@
 //! Snapshot-scoped history retrieval. Each output span corresponds to a single source part.
+mod fusion;
 mod passages;
+mod record_similarity;
 mod related;
 
 mod vector;
@@ -16,6 +18,7 @@ use super::{
     types::{EvidenceRef, HistoryFilter, HistoryMessage, HistoryTime},
 };
 use crate::{EngineError, EngineResult, models::ModelRuntimeManager};
+pub use fusion::HistoryFusion;
 use passages::{MAX_PASSAGE_BYTES, lexical_span};
 pub use related::{HistoryRelatedScore, HistoryRelatedTrace, TurnRelation};
 use vector::{history_model, vector_candidates};
@@ -58,6 +61,18 @@ pub struct HistorySearch {
     /// Also rank compact related turns and return their original source references.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub related_turns: bool,
+    /// Combine route ranks (default) or their query-local normalized scores.
+    #[serde(default, skip_serializing_if = "HistoryFusion::is_default")]
+    pub fusion: HistoryFusion,
+    /// Add 0.10 times the relative IDF of the rarest shared query term to min_max fusion.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rare_term_boost: bool,
+    /// Percentage of the MinMax vector contribution assigned to query-to-whole-record cosine (0..100).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub record_similarity_percent: u8,
+    /// Deliver at most one passage per event revision, scanning past duplicates within candidate_limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unique_sources: bool,
     pub scope: String,
     #[serde(default = "main_branch")]
     pub branch: String,
@@ -82,9 +97,13 @@ pub struct HistorySearch {
     pub max_bytes: usize,
     /// In two-route hybrid searches, omit to protect leading sources. Related turns
     /// add a third vote and use fused rank by default.
-    /// An explicit count keeps the original vector-passage promotion (zero for plain RRF).
+    /// An explicit count keeps the original vector-passage promotion (zero for plain fusion order).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vector_reserve: Option<usize>,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 fn main_branch() -> String {
@@ -114,6 +133,10 @@ impl HistorySearch {
             vector_projection: HistoryVectorProjection::default(),
             embedding: None,
             related_turns: false,
+            fusion: HistoryFusion::default(),
+            rare_term_boost: false,
+            record_similarity_percent: 0,
+            unique_sources: false,
             allow_remote_history: false,
             limit: default_limit(),
             candidate_limit: default_candidates(),
@@ -123,6 +146,23 @@ impl HistorySearch {
     }
     fn validate(&self) -> EngineResult<()> {
         self.filter.validate()?;
+        if self.record_similarity_percent > 100
+            || (self.record_similarity_percent > 0 && self.fusion != HistoryFusion::MinMax)
+        {
+            return Err(EngineError::invalid_argument(
+                "record_similarity_percent must be 0..100 and requires min_max fusion when positive",
+            ));
+        }
+        if self.rare_term_boost && self.fusion != HistoryFusion::MinMax {
+            return Err(EngineError::invalid_argument(
+                "rare_term_boost requires min_max fusion",
+            ));
+        }
+        if self.fusion == HistoryFusion::MinMax && self.mode != HistorySearchMode::Hybrid {
+            return Err(EngineError::invalid_argument(
+                "min_max fusion requires hybrid search",
+            ));
+        }
         if self.related_turns && self.mode == HistorySearchMode::Lexical {
             return Err(EngineError::invalid_argument(
                 "related_turns requires vector or hybrid search",
@@ -179,6 +219,12 @@ pub struct HistoryCandidateTrace {
     pub vector: Option<HistoryRouteScore>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub related: Option<HistoryRelatedScore>,
+    /// Score before the 0.10 weighting. Omitted when the rare term feature is disabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rare_term_peak: Option<f64>,
+    /// Cosine with the pooled source record, before normalization across the nominated candidates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_cosine: Option<f64>,
     pub fusion_score: f64,
     pub fusion_rank: usize,
     pub packing_rank: usize,
@@ -193,6 +239,7 @@ pub enum HistoryPackDecision {
     CandidateLimit,
     ByteBudget,
     HitLimit,
+    DuplicateSource,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -238,6 +285,8 @@ struct Member {
     lexical: Option<HistoryRouteScore>,
     vector: Option<HistoryRouteScore>,
     related: Option<HistoryRelatedScore>,
+    rare_term_peak: Option<f64>,
+    record_cosine: Option<f64>,
 }
 
 impl Member {
@@ -267,6 +316,8 @@ impl Member {
             lexical: None,
             vector: None,
             related: None,
+            rare_term_peak: None,
+            record_cosine: None,
         })
     }
 
@@ -278,7 +329,7 @@ impl Member {
         )
     }
 
-    fn fusion(&self) -> f64 {
+    fn reciprocal_rank_score(&self) -> f64 {
         [
             self.lexical.as_ref().map(|s| s.rank),
             self.vector.as_ref().map(|s| s.rank),
@@ -326,15 +377,29 @@ pub(crate) async fn search(
         .unwrap_or(MAX_PASSAGE_BYTES)
         .min(MAX_PASSAGE_BYTES);
     let mut members = BTreeMap::new();
+    let mut query_idf = BTreeMap::new();
     if request.mode != HistorySearchMode::Vector {
-        let lexical = store.lexical_parts_filtered(
-            &request.scope,
-            &request.branch,
-            snapshot,
-            &request.query,
-            request.candidate_limit,
-            &request.filter,
-        )?;
+        let lexical = if request.rare_term_boost {
+            let matches = store.lexical_matches(
+                &request.scope,
+                &request.branch,
+                snapshot,
+                &request.query,
+                request.candidate_limit,
+                &request.filter,
+            )?;
+            query_idf = matches.query_idfs(&request.query);
+            matches.parts
+        } else {
+            store.lexical_parts_filtered(
+                &request.scope,
+                &request.branch,
+                snapshot,
+                &request.query,
+                request.candidate_limit,
+                &request.filter,
+            )?
+        };
         for (i, (msg, part, score)) in lexical.into_iter().enumerate() {
             let mut member = lexical_span(
                 &Member::from_message(&msg, &part)?,
@@ -348,9 +413,12 @@ pub(crate) async fn search(
     let vector = if let Some(model) = model {
         let visible =
             store.messages_filtered(&request.scope, &request.branch, snapshot, &request.filter)?;
-        let (scored, partners, trace) =
-            vector_candidates(store, request, &model, visible, passage_budget).await?;
-        for (i, (mut member, score)) in scored.into_iter().take(request.candidate_limit).enumerate()
+        let votes = vector_candidates(store, request, &model, visible, passage_budget).await?;
+        for (i, (mut member, score)) in votes
+            .scored
+            .into_iter()
+            .take(request.candidate_limit)
+            .enumerate()
         {
             let rank = Some(HistoryRouteScore { rank: i + 1, score });
             let key = (member.key(), member.evidence.byte_start);
@@ -362,12 +430,23 @@ pub(crate) async fn search(
             }
         }
         if request.related_turns {
-            members = related::attach_votes(members, partners);
+            members = related::attach_votes(members, votes.partners);
         }
-        Some(trace)
+        if let Some(records) = votes.records {
+            for member in members.values_mut() {
+                member.record_cosine = records
+                    .get(&member.evidence.event_id)
+                    .filter(|(r, _)| *r == member.evidence.revision)
+                    .map(|(_, cosine)| *cosine);
+            }
+        }
+        Some(votes.trace)
     } else {
         None
     };
+    if request.rare_term_boost {
+        fusion::score_rare_terms(members.values_mut(), &query_idf);
+    }
     let result = pack(request, snapshot, members.into_values().collect(), vector);
     // Recheck all referenced revisions under the history lock after async embedding.
     // Trace-only references are subject to the same withdrawals as returned text.
@@ -394,18 +473,18 @@ pub(crate) async fn search(
 }
 
 /// Choose one passage per source before allowing another passage to consume a slot.
-/// Keep the exact lexical leader, leading distinct vector sources, then fill from RRF.
-/// Membership changes here; RRF still orders the selected passages during packing.
-fn hybrid_source_seeds(ranked: &[Member], limit: usize) -> BTreeSet<usize> {
+/// Keep the exact lexical leader, leading distinct vector sources, then fill in fused order.
+/// Selected passages keep their fused order during packing.
+fn hybrid_source_seeds(ranked: &[(f64, Member)], limit: usize) -> BTreeSet<usize> {
     let mut primary = BTreeSet::new();
     let mut sources = BTreeSet::new();
     let source = |i: usize| {
-        let evidence = &ranked[i].evidence;
+        let evidence = &ranked[i].1.evidence;
         (&evidence.event_id, evidence.revision)
     };
     if let Some(i) = ranked
         .iter()
-        .position(|m| m.lexical.as_ref().is_some_and(|s| s.rank == 1))
+        .position(|(_, m)| m.lexical.as_ref().is_some_and(|s| s.rank == 1))
     {
         sources.insert(source(i));
         primary.insert(i);
@@ -413,7 +492,7 @@ fn hybrid_source_seeds(ranked: &[Member], limit: usize) -> BTreeSet<usize> {
     let mut vectors: Vec<_> = ranked
         .iter()
         .enumerate()
-        .filter_map(|(i, member)| member.vector.as_ref().map(|score| (score.rank, i)))
+        .filter_map(|(i, (_, member))| member.vector.as_ref().map(|score| (score.rank, i)))
         .collect();
     vectors.sort_unstable();
     let mut vector_sources = BTreeSet::new();
@@ -439,25 +518,28 @@ fn hybrid_source_seeds(ranked: &[Member], limit: usize) -> BTreeSet<usize> {
 fn pack(
     request: &HistorySearch,
     snapshot: i64,
-    mut members: Vec<Member>,
+    members: Vec<Member>,
     vector: Option<HistoryVectorTrace>,
 ) -> HistorySearchResult {
-    members.sort_by(|a, b| {
-        b.fusion().total_cmp(&a.fusion()).then_with(|| {
+    let mut ranked = request
+        .fusion
+        .score(members, request.record_similarity_percent);
+    ranked.sort_by(|(sa, a), (sb, b)| {
+        sb.total_cmp(sa).then_with(|| {
             (&a.evidence.event_id, &a.evidence.part_id)
                 .cmp(&(&b.evidence.event_id, &b.evidence.part_id))
         })
     });
     let primary = (request.mode == HistorySearchMode::Hybrid
-        && !(request.related_turns && members.iter().any(|member| member.related.is_some()))
+        && !(request.related_turns && ranked.iter().any(|(_, member)| member.related.is_some()))
         && request.vector_reserve.is_none()
         && request.limit >= 2)
-        .then(|| hybrid_source_seeds(&members, request.limit));
-    let mut ordered: Vec<_> = members.into_iter().enumerate().collect();
+        .then(|| hybrid_source_seeds(&ranked, request.limit));
+    let mut ordered: Vec<_> = ranked.into_iter().enumerate().collect();
     if let Some(seeds) = primary {
         ordered.sort_by_key(|(rrf, _)| !seeds.contains(rrf));
     } else if let Some(reserve) = request.vector_reserve.filter(|count| *count > 0) {
-        ordered.sort_by_key(|(rrf, member)| {
+        ordered.sort_by_key(|(rrf, (_, member))| {
             let protected = member.vector.as_ref().filter(|v| v.rank <= reserve);
             (protected.is_none(), protected.map_or(*rrf, |v| v.rank))
         });
@@ -465,18 +547,28 @@ fn pack(
     let mut hits = Vec::new();
     let mut context = String::new();
     let mut candidates = Vec::new();
-    for (position, (rrf, member)) in ordered.into_iter().enumerate() {
+    let mut returned_sources = BTreeSet::new();
+    for (position, (fusion_index, (fusion_score, member))) in ordered.into_iter().enumerate() {
         let rendered = member.rendered();
         let separator = usize::from(!context.is_empty());
         let decision = if position >= request.candidate_limit {
             HistoryPackDecision::CandidateLimit
         } else if hits.len() >= request.limit {
             HistoryPackDecision::HitLimit
+        } else if request.unique_sources
+            && returned_sources
+                .contains(&(member.evidence.event_id.clone(), member.evidence.revision))
+        {
+            HistoryPackDecision::DuplicateSource
         } else if rendered.len().saturating_add(separator)
             > request.max_bytes.saturating_sub(context.len())
         {
             HistoryPackDecision::ByteBudget
         } else {
+            if request.unique_sources {
+                returned_sources
+                    .insert((member.evidence.event_id.clone(), member.evidence.revision));
+            }
             if separator > 0 {
                 context.push('\n');
             }
@@ -490,14 +582,15 @@ fn pack(
             });
             HistoryPackDecision::Returned
         };
-        let fusion_score = member.fusion();
         candidates.push(HistoryCandidateTrace {
             evidence: member.evidence,
             lexical: member.lexical,
             vector: member.vector,
             related: member.related,
+            rare_term_peak: member.rare_term_peak,
+            record_cosine: member.record_cosine,
             fusion_score,
-            fusion_rank: rrf + 1,
+            fusion_rank: fusion_index + 1,
             packing_rank: position + 1,
             decision,
             member_bytes: rendered.len(),

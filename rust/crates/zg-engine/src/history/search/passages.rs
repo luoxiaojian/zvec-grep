@@ -47,6 +47,8 @@ impl Member {
             lexical: None,
             vector: None,
             related: None,
+            rare_term_peak: None,
+            record_cosine: None,
         }
     }
 }

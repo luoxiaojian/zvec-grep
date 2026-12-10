@@ -80,6 +80,28 @@ pub(super) fn lexical_rows(msg: &HistoryMessage) -> HistoryResult<Vec<Row>> {
     Ok(rows)
 }
 
+#[derive(Default)]
+pub(super) struct LexicalMatches {
+    pub parts: Vec<(HistoryMessage, String, f64)>,
+    document_count: f64,
+    document_frequencies: HashMap<String, usize>,
+}
+
+impl LexicalMatches {
+    /// Include terms absent from the visible, filtered corpus in the denominator.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn query_idfs(&self, query: &str) -> BTreeMap<String, f64> {
+        terms(query)
+            .into_keys()
+            .map(|word| {
+                let df = self.document_frequencies.get(&word).copied().unwrap_or(0) as f64;
+                let idf = ((self.document_count - df + 0.5) / (df + 0.5)).ln_1p();
+                (word, idf)
+            })
+            .collect()
+    }
+}
+
 #[allow(clippy::cast_precision_loss)]
 pub(super) fn search(
     db: &Backend,
@@ -89,18 +111,18 @@ pub(super) fn search(
     query: &str,
     limit: usize,
     filter: &HistoryFilter,
-) -> HistoryResult<Vec<(HistoryMessage, String, f64)>> {
+) -> HistoryResult<LexicalMatches> {
     filter.validate()?;
     events::snapshot(db, scope, branch, Some(snapshot))?;
     let query_terms = terms(query);
     if query_terms.is_empty() || limit == 0 {
-        return Ok(Vec::new());
+        return Ok(LexicalMatches::default());
     }
     // BM25 length and IDF statistics belong to the visible, filtered corpus.
     // The first query reads only metadata; no unrelated message bodies are loaded.
     let stats = events::visible_rows(db, scope, branch, snapshot, filter, "lexical", None)?;
     if stats.is_empty() {
-        return Ok(Vec::new());
+        return Ok(LexicalMatches::default());
     }
     let n = stats.len() as f64;
     let mut total = 0.;
@@ -172,7 +194,7 @@ pub(super) fn search(
         .map(|((e, r, _), _)| events::revision_id(scope, e, *r))
         .collect();
     let sources = db.get_many(&ids)?;
-    ranked
+    let parts = ranked
         .into_iter()
         .zip(ids)
         .map(|(((_, _, part), relevance), id)| {
@@ -185,5 +207,10 @@ pub(super) fn search(
                 relevance,
             ))
         })
-        .collect()
+        .collect::<HistoryResult<_>>()?;
+    Ok(LexicalMatches {
+        parts,
+        document_count: n,
+        document_frequencies: df,
+    })
 }
