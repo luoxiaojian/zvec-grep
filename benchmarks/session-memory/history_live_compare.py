@@ -18,7 +18,8 @@ import sys
 from bench import ARTIFACTS, DATA, OMNI
 from cachly_replay import DATA_SHA256
 from history_ablation import ENCODING_FILE, ENCODING_SHA, offline
-from history_probe import events, questions, sha, source_map, text_parts, visible_events
+from history_import import native_text
+from history_probe import events, questions, read_scope_writes, sha, source_map, text_parts, visible_events
 
 
 def check(ok, why):
@@ -42,22 +43,13 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def native_text(hit):
-    speaker = hit.get("actor") or hit["role"]
-    body = hit["text"]
-    if not body.startswith(speaker + ":"):
-        body = speaker + ": " + body
-    stamp = hit["recorded_time"]
-    return f"[{stamp['literal']}] {body}" if stamp is not None else body
-
-
 def repack(items, cap, enc):
     kept, lines, trace = [], [], []
     seen = set()
     for rank, (event, rendered, hit) in enumerate(items, 1):
         tokens = len(enc.encode_ordinary("\n".join(lines + [rendered])))
         if len(seen | {event}) > 20:
-            decision = "source_message_cap"
+            decision = "stored_event_cap"
         elif tokens > cap:
             decision = "token_cap"
         else:
@@ -88,6 +80,7 @@ def grouped_pack(hits, written, cap, enc, *, expand):
                 continue
             ref = dict(found[0]["evidence"], part_id=part["part_id"], byte_start=0, byte_end=len(part["text"].encode()))
             source_hits.append(dict(evidence=ref, role=event["role"], actor=event.get("actor"),
+                                    session_block=ranked_hits[0][1].get("session_block", False),
                                     recorded_time=event.get("recorded_time"), text=part["text"]))
         complete_refs = {(h["evidence"]["part_id"], h["evidence"]["byte_start"], h["evidence"]["byte_end"]) for h in source_hits}
         returned_refs = {(h["evidence"]["part_id"], h["evidence"]["byte_start"], h["evidence"]["byte_end"]) for h in found}
@@ -96,7 +89,7 @@ def grouped_pack(hits, written, cap, enc, *, expand):
         decision = dict(event=event_id, input_ranks=[rank for rank,_ in ranked_hits], complete_event_tokens_if_taken=trial,
                         needed_source_expansion=not complete_refs <= returned_refs, accepted=[], rejected=[])
         if accepted_events == 20:
-            decision["action"] = "source_message_cap"
+            decision["action"] = "stored_event_cap"
         elif expand and trial <= cap:
             decision["action"] = "hydrate_from_receipt" if decision["needed_source_expansion"] else "deliver_complete_event"
             kept.extend(source_hits)
@@ -129,9 +122,9 @@ def metric(touched, whole, labels):
 
 
 def score_questions(archive, run, live_manifest, output, enc):
-    by_suite = {suite:json.loads((OMNI / path).read_bytes()) for suite,path in DATA.items()}
+    by_suite = {suite:json.loads((OMNI / DATA[suite]).read_bytes()) for suite in live_manifest["inputs"]}
     baseline = {}
-    for suite in DATA:
+    for suite in by_suite:
         path = archive / "logs/mini-gpt-r1/analysis" / f"{suite}-paired.jsonl"
         for row in jsonl(path):
             baseline[row["id"]] = row
@@ -170,21 +163,16 @@ def score_questions(archive, run, live_manifest, output, enc):
                 source_events = list(events(suite, src, scope))
                 write_scope, batches = next(writes)
                 check(write_scope == scope, "unexpected native write stream scope")
-                stored = {}
-                for batch in batches:
-                    for envelope, ack in zip(batch["events"], batch["receipts"], strict=True):
-                        event_id = envelope["event_id"]
-                        check(envelope["scope"]==ack["scope"]==scope and ack["event_id"]==event_id and
-                              ack["revision"]==1 and event_id not in stored, "invalid ingest evidence")
-                        stored[event_id] = envelope
-                check(text_parts(source_events) == text_parts(stored.values()), "writes differ from raw source")
+                stored, parts, blocks = read_scope_writes(batches)
+                check(all(e["scope"] == scope for e in stored.values()), "unexpected event scope")
+                check(text_parts(source_events) == parts, "writes differ from raw source")
                 ids = {e["legacy_file"]:e["event_id"] for session in source_map(suite, src)
                        for e in session["records"] if "legacy_file" in e}
                 corpus_path = archive / "qwen-v4-gpt-r2/retrieval" / suite / "corpora" / f"{idx}.json.gz"
                 docs = load_gz(corpus_path)
                 check(set(ids) == set(docs), f"stable/legacy source map {scope}")
-                by_scope[scope] = (text_parts(source_events), docs, ids, stored)
-            parts, docs, ids, stored = by_scope[scope]
+                by_scope[scope] = (parts, docs, ids, stored, blocks)
+            parts, docs, ids, stored, blocks = by_scope[scope]
             base = baseline[qid]
             check(base["query"] == query and {ids[n] for n in base["evidence_files"]} == labels and
                   eligible == (bool(base["evidence_files"]) and not base["evidence_unmapped"]),
@@ -214,7 +202,7 @@ def score_questions(archive, run, live_manifest, output, enc):
             for h in result["hits"]:
                 check(h["evidence"]["scope"] == scope and h["evidence"]["snapshot"] == result["snapshot"], f"scope {qid}")
             chosen, new = repack(items, cap, enc)
-            touched, whole = visible_events([h for _,h in chosen], parts)
+            touched, whole = visible_events([h for _,h in chosen], parts, blocks)
             new["metrics"] = metric(touched, whole, labels)
             new["native_bytes"] = result["returned_bytes"]
             new["native_tokens"] = len(enc.encode_ordinary(actual))
@@ -224,7 +212,7 @@ def score_questions(archive, run, live_manifest, output, enc):
             host = {}
             for key, expand in (("group_returned", False), ("hydrate_if_fits", True)):
                 delivered, host_arm = grouped_pack(result["hits"], stored, cap, enc, expand=expand)
-                t, w = visible_events(delivered, parts)
+                t, w = visible_events(delivered, parts, blocks)
                 host_arm["metrics"] = metric(t, w, labels)
                 host[key] = host_arm
                 host_scores[group,reserve,key].append((eligible,new["metrics"],host_arm["metrics"],
@@ -296,11 +284,12 @@ def main():
     os.umask(0o077)
     run, output, archive = args.run.resolve(), args.output.resolve(), ARTIFACTS.resolve()
     live = json.loads((run / "manifest.json").read_bytes())
-    check(live["model"]=="local/potion-retrieval-32m" and live["inputs"]==DATA_SHA256 and
+    check(live["model"]=="local/potion-retrieval-32m" and live["inputs"] and
+          all(DATA_SHA256.get(s) == v for s,v in live["inputs"].items()) and
           live["candidate_limit"]==live["limit"]==20, "incompatible live protocol")
     check(live.get("output_sha256") and all(sha(run/name)==digest for name,digest in live["output_sha256"].items()),
           "live run incomplete or outputs changed")
-    check(all(sha(OMNI/path)==DATA_SHA256[suite] for suite,path in DATA.items()), "changed dataset")
+    check(all(sha(OMNI/DATA[s])==checksum for s,checksum in live["inputs"].items()), "changed dataset")
     cache = archive / "tiktoken"
     check(sha(cache/ENCODING_FILE)==ENCODING_SHA,"changed tokenizer")
     os.environ["TIKTOKEN_CACHE_DIR"] = str(cache)
@@ -313,11 +302,11 @@ def main():
                     source_live=str(run), live_manifest_sha256=sha(run/"manifest.json"), live=live,
                     legacy="zg-mini-gpt-r1, original unchanged question, file-based Potion native hybrid top20",
                     score="any/all touch an annotated event; any_whole/all_whole require all nonempty body/caption bytes of the event. Native image bytes/URLs are outside this metric.",
-                    budget="legacy original cl100k_base context tokens per query and <=20 unique source messages; only entire actually delivered rows may be packed. Preserve each arm's order and renderer; skip rows that exceed budget. No backfill from rejected earlier stages.",
+                    budget="Legacy cl100k_base context tokens per query and up to 20 unique stored events (messages or session blocks). Keep complete returned rows in delivery order when they fit.",
                     host_simulation="After grouping actually returned hits by first event occurrence, group_returned retains only returned spans; hydrate_if_fits uses append-only full source body/caption in stored part order if it fits, otherwise only returned spans. Simulated from actual write receipts, no get RPC, novel model inference or gold-guided picks. Uses identical budgets and renderer.",
                     scope="The native call's 24,576-byte and 20-part guard already applies; this analysis cannot undo its prior truncation. Source granularity, formatting and upstream ranking differ between implementations.",
                     code_sha256=sha(Path(__file__)), probe_helpers_sha256=sha(Path(__file__).with_name("history_probe.py")),
-                    tokenizer=tiktoken.__version__, inputs=DATA_SHA256, args=sys.argv,
+                    tokenizer=tiktoken.__version__, inputs=live["inputs"], args=sys.argv,
                     output_sha256={f:sha(output/f) for f in ("matched-traces.jsonl.gz","summary.json","results.html")})
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2))
     print(json.dumps(summary))

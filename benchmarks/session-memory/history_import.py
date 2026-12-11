@@ -14,6 +14,15 @@ from cachly_replay import DATA_SHA256
 BACKEND = "zg-history"
 
 
+def native_text(hit):
+    body = hit["text"]
+    speaker = hit["role"] if hit.get("actor") is None else hit["actor"]
+    if not hit.get("session_block") and speaker and not body.startswith(speaker + ":"):
+        body = f"{speaker}: {body}"
+    stamp = hit.get("recorded_time")
+    return f"[{stamp['literal']}] {body}" if stamp else body
+
+
 def verified_trace(directory, name, digest):
     with (directory / "manifest.json").open() as f:
         metadata = json.load(f)
@@ -58,10 +67,7 @@ def check_payload(payload, scope, snapshot):
         text = hit["text"]
         require(0 <= ref["byte_start"] < ref["byte_end"] and len(text.encode()) == ref["byte_end"]-ref["byte_start"],
                 "tool evidence span")
-        speaker = hit.get("actor") or hit["role"]
-        line = text if text.startswith(speaker + ":") else f"{speaker}: {text}"
-        time = hit.get("recorded_time")
-        lines.append(f"[{time['literal']}] {line}" if time else line)
+        lines.append(native_text(hit))
         seen.add(ref["event_id"])
     require(len(seen)<=20 and "\n".join(lines)==body, "returned text does not match source-evidence hits")
     return body
@@ -128,7 +134,8 @@ def import_run(args, harness):
     meta, path = verified_trace(run,"retrieval.jsonl.gz",harness.digest)
     require(meta.get("kind")=="live native retrieval only" and meta.get("all") is True, "a completed --all native run is required")
     source = harness.OMNI / harness.DATA[suite]
-    require(meta["omni_commit"]==harness.REVISION and meta["inputs"]==DATA_SHA256
+    require(meta["omni_commit"]==harness.REVISION and meta["inputs"].get(suite)==DATA_SHA256[suite]
+            and all(DATA_SHA256.get(s) == v for s,v in meta["inputs"].items())
             and harness.digest(source)==DATA_SHA256[suite], "incompatible dataset or harness")
     require(meta["limit"]==20 and args.reserve in meta["reserves"], "requested retrieval configuration is absent")
     require((args.delivery=="context")==bool(args.context_run), "--context-run is required only for context delivery")
@@ -137,6 +144,7 @@ def import_run(args, harness):
                       run=str(run),native_manifest_sha256=harness.digest(run/"manifest.json"),
                       native_receipts_sha256=meta["output_sha256"]["retrieval.jsonl.gz"],binary_sha256=meta["binary_sha256"],
                       embedding=meta["model"],vector_projection=meta.get("vector_projection","body"),
+                      granularity=meta.get("granularity",{}).get(suite,"message"),
                       candidate_limit=meta["candidate_limit"],budget_utf8_bytes=meta["budget_utf8_bytes"],
                       importer_sha256=harness.digest(Path(__file__)))
     if args.context_run:

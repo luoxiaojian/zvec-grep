@@ -412,7 +412,11 @@ pub(super) fn event(
     )?;
     let row = rows.first().ok_or_else(unavailable)?;
     let full = db.get(&row.id)?.ok_or_else(unavailable)?;
-    decode_revision(&full, branch, snapshot)
+    let message = decode_revision(&full, branch, snapshot)?;
+    if super::session::retired(&message) {
+        return Err(unavailable());
+    }
+    Ok(message)
 }
 
 struct PendingRevision {
@@ -430,6 +434,7 @@ struct Batch<'a> {
     // Keep this event-local index to avoid scanning a whole batch on every correction.
     revisions: HashMap<(String, String), Vec<PendingRevision>>,
     source_rows: HashMap<(String, String), Vec<String>>,
+    checked_raw_sessions: HashSet<(String, String, String)>,
 }
 
 impl Lookup for Batch<'_> {
@@ -493,6 +498,75 @@ impl Batch<'_> {
             return Err(HistoryError::Invalid("history revision conflict".into()));
         }
         Ok(current)
+    }
+
+    // Reject accidental message/block mixing through the low-level event API.
+    // A raw import pays one prefetched identity lookup per distinct session on
+    // main. Only a matching block identity needs the full lineage lookup.
+    fn check_raw_session(&mut self, input: &EventEnvelope, head: i64) -> HistoryResult<()> {
+        let Some(session) = &input.session_instance else {
+            return Ok(());
+        };
+        let key = (input.scope.clone(), input.branch.clone(), session.clone());
+        if !self.checked_raw_sessions.insert(key) {
+            return Ok(());
+        }
+        let ancestry = self.ancestry(&input.scope, &input.branch, head)?;
+        for (branch, cutoff) in &ancestry {
+            let first = super::session::block_id(branch, session, 0);
+            if self
+                .get_row(&event_state_id(&input.scope, &first))?
+                .is_none()
+            {
+                continue;
+            }
+            // A parent may have first imported this session after the fork.
+            let filter = format!(
+                "{} AND {} AND {}",
+                lineage_filter(&input.scope, "revision", &[(branch.clone(), *cutoff)]),
+                eq("role", "session"),
+                eq("session_instance", session)
+            );
+            for row in self.db.query_meta(&filter)? {
+                if row.event.as_deref().is_some_and(super::session::managed_id) {
+                    let full = self.db.get(&row.id)?.ok_or_else(unavailable)?;
+                    if super::session::managed(&decode_revision(&full, branch, *cutoff)?) {
+                        return Err(HistoryError::Invalid(
+                            "session is managed by apply-session; submit its ordered transcript"
+                                .into(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_raw_source(
+        &mut self,
+        input: &EventEnvelope,
+        id: &str,
+        head: i64,
+    ) -> HistoryResult<()> {
+        if !matches!(input.kind, EventKind::Append | EventKind::Revise) {
+            return Ok(());
+        }
+        if super::session::managed_id(id) {
+            // Before the session API, source IDs were unrestricted. A previously
+            // stored plain event keeps its namespace, revisions and retry receipts.
+            let original = self.get_row(&revision_id(&input.scope, id, 1))?;
+            let legacy = original
+                .as_ref()
+                .map(|r| decode_revision(r, &input.branch, head))
+                .transpose()?
+                .is_some_and(|m| !super::session::managed(&m));
+            if !legacy || super::session::marker(input.role.as_deref(), &input.metadata) {
+                return Err(HistoryError::Invalid(
+                    "session block IDs are reserved for apply-session".into(),
+                ));
+            }
+        }
+        self.check_raw_session(input, head)
     }
 
     fn mutate_source(
@@ -612,7 +686,11 @@ impl Batch<'_> {
         Ok(())
     }
 
-    fn apply_one(&mut self, input: &EventEnvelope) -> HistoryResult<WriteReceipt> {
+    fn apply_one(
+        &mut self,
+        input: &EventEnvelope,
+        session_base: Option<i64>,
+    ) -> HistoryResult<WriteReceipt> {
         validate(input)?;
         let mut canonical = serde_json::to_value(input)?;
         canonical.sort_all_objects();
@@ -634,7 +712,10 @@ impl Batch<'_> {
                 revision: row.revision,
             });
         }
-        let previous_head = self.checked_snapshot(&input.scope, "main", None)?;
+        let previous_head = match session_base {
+            Some(base) => base,
+            None => self.checked_snapshot(&input.scope, "main", None)?,
+        };
         let seq = previous_head
             .checked_add(1)
             .ok_or_else(|| HistoryError::Invalid("history sequence exhausted".into()))?;
@@ -646,6 +727,9 @@ impl Batch<'_> {
                 self.checked_snapshot(&input.scope, &input.branch, Some(previous_head))?;
             }
             let id = required(input.event_id.as_deref(), "event_id")?;
+            if session_base.is_none() {
+                self.check_raw_source(input, id, previous_head)?;
+            }
             Some(self.mutate_source(input, id, previous_head, seq)?)
         };
         let receipt = WriteReceipt {
@@ -665,6 +749,16 @@ pub(super) fn apply_batch(
     db: &mut Backend,
     events: &[EventEnvelope],
 ) -> HistoryResult<Vec<WriteReceipt>> {
+    commit_batch(db, events, None)
+}
+
+/// A session is one versioned document. Every changed block becomes visible at
+/// the same sequence so even an explicitly requested historical cutoff is atomic.
+pub(super) fn commit_batch(
+    db: &mut Backend,
+    events: &[EventEnvelope],
+    session_base: Option<i64>,
+) -> HistoryResult<Vec<WriteReceipt>> {
     // Large import batches can prefetch all identity and retry lookups in native
     // pages. Record misses too: most source events are being appended for the first time.
     let mut keys = BTreeSet::new();
@@ -675,6 +769,14 @@ pub(super) fn apply_batch(
             keys.insert(key("branch", &[&event.scope, &event.branch]));
         }
         if let Some(id) = &event.event_id {
+            if session_base.is_none()
+                && let Some(session) = &event.session_instance
+            {
+                keys.insert(event_state_id(
+                    &event.scope,
+                    &super::session::block_id(&event.branch, session, 0),
+                ));
+            }
             keys.insert(event_state_id(&event.scope, id));
         }
     }
@@ -694,10 +796,11 @@ pub(super) fn apply_batch(
         deletes: BTreeSet::new(),
         revisions: HashMap::new(),
         source_rows: HashMap::new(),
+        checked_raw_sessions: HashSet::new(),
     };
     let receipts = events
         .iter()
-        .map(|event| batch.apply_one(event))
+        .map(|event| batch.apply_one(event, session_base))
         .collect::<HistoryResult<_>>()?;
     batch.db.commit(
         &batch.puts.into_values().collect::<Vec<_>>(),

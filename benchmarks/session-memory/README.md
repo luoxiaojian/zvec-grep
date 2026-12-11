@@ -27,7 +27,8 @@ python -m unittest -v test_session test_replay test_qwen
 ```
 
 Setup fetches pinned code under ignored `artifacts/omni/` and applies
-[`omni.patch`](omni.patch) and [`qwen.patch`](qwen.patch). Re-run prepare after editing the client.
+[`omni.patch`](omni.patch), [`qwen.patch`](qwen.patch) and
+[`locomo-session.patch`](locomo-session.patch). Re-run prepare after editing the client.
 Tests use synthetic messages, real upstream ingestion and dispatch functions,
 a mock zg process, synthetic release archives and mock HTTP transports for
 cachly and the Qwen SDK requests. A shell routing test substitutes
@@ -104,13 +105,15 @@ python bench.py compare lme --version v1 --cachly
 
 ## Protocol and evidence
 
-- `recent` returns the last 20 messages in dataset order, oldest first,
-  independent of the question. `zg` writes the same dated, speaker-labelled
-  messages as individual text files and indexes only that conversation.
-  The unchanged question goes to native hybrid search in direct mode with
-  `local/potion-retrieval-32m`. For the top 20 native hits, fetch each full
-  message once in first-hit order. Multiple hits on one message can yield
-  fewer than 20 messages. No backfill, summaries or extra reranker.
+- `recent` returns the last 20 messages in dataset order, oldest first.
+- On LoCoMo, `zg` submits one ordered session per add. The native history
+  writer renders speaker-labelled turns with their supplied image captions
+  and packs them into blocks of up to 1,500 UTF-8 bytes within that session.
+  The unchanged question goes to native hybrid search with local Potion.
+  Search takes up to 100 candidates per route and ranks up to 20 hits.
+  The context reader fetches their source blocks at the same snapshot within
+  24,576 UTF-8 bytes. LongMemEval uses its existing message-file index. For
+  its top 20 hybrid hits, zg fetches each full message once in first-hit order.
 - Live `cachly` uses upstream's own add/search/delete client and returns up to
   20 records. All three use one store per LoCoMo conversation, including
   supplied image captions, and one isolated history per LongMemEval question.
@@ -136,9 +139,21 @@ python bench.py compare lme --version v1 --cachly
   command manifests, SHA-256 hashes, dependency versions (`pip freeze`),
   stage logs, raw responses, grades and model settings. The local clients
   retain `local/retrieval.jsonl` even after streaming cleanup. It records
-  native hits, selected files, build and total seconds. First search includes
-  lazy indexing. Every zg query includes CLI startup. Keep the artifacts
-  private and outside Git.
+  returned hits and elapsed time. LoCoMo zg records the ranked candidates
+  and exact delivered context, plus the session writes and block membership
+  in `local/ingestion.jsonl`. The message-file backend records selected files
+  and lazy index build time. Every zg query includes CLI startup. Keep the
+  artifacts private and outside Git.
+
+The LoCoMo retrieval-only comparison in
+[`session-granularity-v1`](artifacts/session-granularity-v1/index.html) runs the
+same questions through native message and session-block indexes with local
+Potion, MinMax fusion, a 20-hit limit and identical per-question token caps.
+It counts a question as complete when the final reader text contains every
+byte of each annotated message body and its supplied caption. Of 1,540
+questions, 1,527 have fully mapped evidence. The report links both traces and
+the frozen holdout. See its [run instructions](artifacts/session-granularity-v1/ops/reproduce.md)
+and [input hashes](artifacts/session-granularity-v1/analysis/manifest.json).
 
 ## Frozen history diagnostics
 
@@ -170,7 +185,8 @@ and local Potion model. From this directory run:
 .venv/bin/python history_live_compare.py --run artifacts/my-native-history --output artifacts/my-native-matched
 ```
 
-The first command streams ordered source events into fresh workspaces and
+The first command writes LoCoMo session blocks and LongMemEval message events
+into fresh workspaces (`--granularity message` selects individual messages for both) and
 queries native hybrid search with vector reserves of 0 and 10. It uses the
 first 12 LongMemEval questions, bicycle case 76 separately, and the first five
 eligible-category questions from each LoCoMo conversation. Use `--all` for both
@@ -183,7 +199,7 @@ separate source map.
 The second command also needs the matching `mini-gpt-r1` baseline analysis and
 native receipts, the frozen Qwen corpus files and cached cl100k tokenizer under
 `artifacts/`. It repacks each arm's actual returned rows at the original Potion
-question's token budget, up to 20 distinct source messages. The summary reports
+question's token budget, up to 20 source events (messages or blocks). The summary reports
 both event hits and delivery of every text/caption byte of the annotated events.
 The matched report also simulates grouping returned spans and reading an entire
 hit event from the recorded source when it fits. Open `results.html` for the

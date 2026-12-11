@@ -91,7 +91,7 @@ class LocalTest(unittest.TestCase):
     @patch("session_client.subprocess.run")
     def test_failed_or_incomplete_index_never_becomes_a_miss(self, run):
         client = ZgClient()
-        client.add(MESSAGES, "u", session_key="session_1")
+        client.add(MESSAGES, "u", session_key="u_lme_exper_session_1")
         skipped = index_result(2)
         skipped.stderr = skipped.stderr.replace('"binary": 0', '"binary": 1')
         pending = index_result(2)
@@ -250,8 +250,14 @@ class HarnessTest(unittest.TestCase):
         for backend in ("recent", "zg"):
             with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp, \
                     patch.dict(os.environ, ZG_SESSION_DIR=tmp), \
-                    patch("client_factory.session_client.ZgClient._run") as native:
-                native.side_effect = [index_result(2), search_result(FIRST, SECOND)] * 2
+                    patch("client_factory.session_client.ZgClient._run") as native, \
+                    patch("client_factory.session_client.ZgClient._history") as history:
+                native.side_effect = [index_result(2), search_result(FIRST, SECOND)]
+                body = "[2023-05-08T13:56:00+00:00] Ann: hi\nBo: see [image: cat]"
+                evidence = {"event_id":"block-0"}
+                history.side_effect = [{"snapshot":1, "blocks":[]},
+                                       {"snapshot":1, "hits":[{"evidence":evidence}]},
+                                       {"context":body}]
                 writer = self.client(backend)
                 add_pair(writer, pair, backend, metadata)
                 ctx, _, _, raw = search_query(self.client(backend), "which pet?", metadata, backend)
@@ -265,7 +271,19 @@ class HarnessTest(unittest.TestCase):
                 self.assertIn("完整原文", raw)
                 self.assertNotIn("never index", raw)
                 self.assertNotIn("cat", raw)
-                self.assertEqual(native.call_count, 4 if backend == "zg" else 0)
+                self.assertEqual(native.call_count, 2 if backend == "zg" else 0)
+                if backend == "zg":
+                    write, search, delivery = [call.args for call in history.call_args_list]
+                    self.assertEqual([write[1], search[1], delivery[1]], ["apply-session", "search", "context"])
+                    self.assertEqual(write[2]["turns"], [
+                        dict(id="s000001-m000000", speaker="Ann", text="hi"),
+                        dict(id="s000001-m000001", speaker="Bo", text="see", caption="cat")])
+                    self.assertEqual(write[2]["session_instance"], "s000001")
+                    self.assertEqual(write[2]["recorded_time"]["normalized_unix_ms"], 1683554160000)
+                    self.assertEqual(delivery[2]["snapshot"], 1)
+                    self.assertEqual(delivery[2]["seeds"], [evidence])
+                else:
+                    history.assert_not_called()
 
     @patch.dict(os.environ, CACHLY_AML_URL="https://invalid.example", CACHLY_AML_KEY="fake")
     def test_cachly_uses_original_client_with_mock_transport(self):

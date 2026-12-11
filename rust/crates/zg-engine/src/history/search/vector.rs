@@ -215,6 +215,36 @@ pub(super) async fn vector_candidates(
     })
 }
 
+async fn document_ranges(
+    part: &Member,
+    header: &str,
+    passage_budget: usize,
+    model: &ModelRuntimeLease,
+    cached_values: Option<usize>,
+) -> EngineResult<Vec<std::ops::Range<usize>>> {
+    if !part.session_block {
+        return ranges(&part.text, passage_budget - header.len());
+    }
+    // Keep a bounded block whole when its actual tokenized input fits.
+    let limit = model.info().max_input_tokens().unwrap_or(usize::MAX);
+    let fits = if let Some(values) = cached_values {
+        values == model.info().dimension()
+    } else if part.text.len() <= limit {
+        true
+    } else {
+        model
+            .document_token_count(&part.text)
+            .await
+            .map_err(ModelError::into_engine_error)?
+            .is_some_and(|n| n <= limit)
+    };
+    if fits {
+        Ok(std::iter::once(0..part.text.len()).collect())
+    } else {
+        ranges(&part.text, limit)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn score_block(
     store: &mut HistoryStore,
@@ -234,11 +264,19 @@ async fn score_block(
         .iter()
         .map(|part| part.embedding_header(passage_budget))
         .collect();
-    let spans: Vec<_> = parts
-        .iter()
-        .zip(&headers)
-        .map(|(part, h)| ranges(&part.text, passage_budget - h.len()))
-        .collect::<EngineResult<_>>()?;
+    let mut spans = Vec::with_capacity(parts.len());
+    for ((part, key), header) in parts.iter().zip(&keys).zip(&headers) {
+        spans.push(
+            document_ranges(
+                part,
+                header,
+                passage_budget,
+                model,
+                vectors.get(key).map(Vec::len),
+            )
+            .await?,
+        );
+    }
     let mut missing = Vec::new();
     for (i, part_spans) in spans.iter().enumerate() {
         trace.visible_passages += part_spans.len();
@@ -277,27 +315,7 @@ async fn score_block(
                 &revisions,
             )?;
         }
-        let result = model
-            .embed(
-                &inputs,
-                EmbeddingOptions {
-                    purpose: EmbeddingPurpose::Document,
-                    ..EmbeddingOptions::default()
-                },
-                None,
-            )
-            .await
-            .map_err(ModelError::into_engine_error)?;
-        if result.vectors.len() != batch.len()
-            || result
-                .vectors
-                .iter()
-                .any(|v| v.len() != model.info().dimension() || v.iter().any(|n| !n.is_finite()))
-        {
-            return Err(EngineError::internal(
-                "invalid history passage embedding shape or value",
-            ));
-        }
+        let result = embed_documents(model, &inputs).await?;
         trace.shortened_inputs += result.truncated.len();
         trace.embedded_passages += batch.len();
         let mut completed = Vec::new();
@@ -327,6 +345,34 @@ async fn score_block(
     Ok(())
 }
 
+async fn embed_documents(
+    model: &ModelRuntimeLease,
+    inputs: &[Vec<Content>],
+) -> EngineResult<crate::domain::model::EmbeddingResult> {
+    let result = model
+        .embed(
+            inputs,
+            EmbeddingOptions {
+                purpose: EmbeddingPurpose::Document,
+                ..EmbeddingOptions::default()
+            },
+            None,
+        )
+        .await
+        .map_err(ModelError::into_engine_error)?;
+    if result.vectors.len() != inputs.len()
+        || result
+            .vectors
+            .iter()
+            .any(|v| v.len() != model.info().dimension() || v.iter().any(|n| !n.is_finite()))
+    {
+        return Err(EngineError::internal(
+            "invalid history passage embedding shape or value",
+        ));
+    }
+    Ok(result)
+}
+
 fn add_scored_passages(
     part: &Member,
     spans: &[std::ops::Range<usize>],
@@ -340,6 +386,19 @@ fn add_scored_passages(
         return Err(EngineError::storage_failure(
             "history passage cache shape does not match its source",
         ));
+    }
+    if part.session_block {
+        // On smaller models several safe document inputs can represent one block.
+        // Rank by its best span and deliver its single contiguous source range.
+        let mut best = None::<f64>;
+        for row in rows.chunks_exact(dimension) {
+            let score = similarity(model.info().metric(), dimension, query, row)?;
+            best = Some(best.map_or(score, |previous| previous.max(score)));
+        }
+        if let Some(score) = best {
+            scored.push((part.clone(), score));
+        }
+        return Ok(());
     }
     for (span, row) in spans.iter().zip(rows.chunks_exact(dimension)) {
         scored.push((

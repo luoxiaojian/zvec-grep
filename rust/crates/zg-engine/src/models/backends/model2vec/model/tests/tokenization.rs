@@ -135,6 +135,21 @@ async fn unknowns_and_prefixes_respect_the_token_budget() {
     }
     model.entry.query_prefix = Some("hello ");
     model.entry.document_prefix = Some("tail ");
+    // The session path uses this exact preflight above its conservative byte limit.
+    assert_eq!(
+        model
+            .document_token_count(&"hello ".repeat(1023))
+            .await
+            .expect("count exact document"),
+        Some(1024)
+    );
+    assert_eq!(
+        model
+            .document_token_count(&"hello ".repeat(1024))
+            .await
+            .expect("count overflowing document"),
+        Some(1025)
+    );
     for purpose in [EmbeddingPurpose::Query, EmbeddingPurpose::Document] {
         assert!(
             embed(&model, "hello ".repeat(1023), purpose)

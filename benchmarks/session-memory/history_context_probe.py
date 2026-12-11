@@ -2,8 +2,10 @@
 import argparse
 from collections import Counter, defaultdict
 import gzip
+from itertools import groupby
 import json
 import os
+from operator import itemgetter
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,10 +13,10 @@ import time
 
 from history_ablation import ENCODING_FILE, ENCODING_SHA
 from history_live_compare import check, digest, jsonl, metric, native_text, repack
-from history_probe import ARTIFACTS, gzline, sha, text_parts, visible_events
+from history_probe import ARTIFACTS, gzline, read_scope_writes, sha, visible_events
 
 
-def score_case(result, search, source, matched, encoder):
+def score_case(result, search, parts, blocks, matched, encoder):
     native = search["tool_output"]
     hits = result["hits"]
     pieces = [(h["evidence"]["event_id"], native_text(h), h) for h in hits]
@@ -34,11 +36,10 @@ def score_case(result, search, source, matched, encoder):
               and ref["snapshot"] == native["snapshot"] and ref["branch"] == "main", "hydration outside seeds")
     labels = set(matched["labels"])
     check(labels == set(search["evaluation"]["gold"]), "mismatched score annotations")
-    parts = text_parts(source)
-    touched, whole = visible_events(hits, parts)
+    touched, whole = visible_events(hits, parts, blocks)
     any_raw = metric(touched, whole, labels)
     chosen, packed = repack(pieces, matched["token_cap"], encoder)
-    touched, whole = visible_events([h for _,h in chosen], parts)
+    touched, whole = visible_events([h for _,h in chosen], parts, blocks)
     scored = dict(legacy=matched["legacy"]["metrics"], search=matched["native"]["metrics"],
                   host_simulation=matched["host_simulation"]["hydrate_if_fits"]["metrics"],
                   context_at_byte_cap=any_raw, context_at_token_cap=metric(touched, whole, labels))
@@ -86,9 +87,10 @@ def run(args):
     source_hashes = {str(p.relative_to(srcdb)):sha(p) for p in srcdb.rglob("*") if p.is_file()}
     shutil.copytree(srcdb, copydb)
     check(all(sha(copydb/name) == h for name,h in source_hashes.items()), "database copy differs")
-    all_events = defaultdict(list)
-    for batch in jsonl(source_run/"writes.jsonl.gz"):
-        all_events[batch["scope"]].extend(batch["events"])
+    all_events = {}
+    for scope, batches in groupby(jsonl(source_run/"writes.jsonl.gz"), key=itemgetter("scope")):
+        _, parts, blocks = read_scope_writes(batches)
+        all_events[scope] = (parts, blocks)
     summary = defaultdict(lambda:dict(queries=0, eligible=0, bytes=0, tokens=0, arms=defaultdict(Counter), changes=Counter()))
     receipt_count = 0
     env = {k:os.environ[k] for k in ("HOME","PATH","LANG","TMPDIR") if k in os.environ}
@@ -121,7 +123,8 @@ def run(args):
             rec["response"] = response
             rec["response_stdout_sha256"] = digest(proc.stdout)
             try:
-                scores, packed = score_case(response,search,all_events[scope],matched,enc)
+                parts, blocks = all_events[scope]
+                scores, packed = score_case(response,search,parts,blocks,matched,enc)
             except Exception:
                 gzline(trace,rec)
                 raise

@@ -67,9 +67,10 @@ fn prefix(speaker: &str, time: Option<&HistoryTime>, text: &str) -> String {
         prefix.push_str(&time.literal);
         prefix.push_str("] ");
     }
-    if !text
-        .strip_prefix(speaker)
-        .is_some_and(|rest| rest.starts_with(':'))
+    if !speaker.is_empty()
+        && !text
+            .strip_prefix(speaker)
+            .is_some_and(|rest| rest.starts_with(':'))
     {
         prefix.push_str(speaker);
         prefix.push_str(": ");
@@ -143,7 +144,7 @@ impl HistoryAssembly {
         text: &str,
         max_bytes: usize,
     ) -> bool {
-        let speaker = source.actor.as_deref().unwrap_or(&source.role);
+        let speaker = source.transcript_speaker();
         let prefix = prefix(speaker, source.recorded_time.as_ref(), text);
         let separator = usize::from(!self.context.is_empty());
         let bytes = separator
@@ -158,6 +159,7 @@ impl HistoryAssembly {
         self.context.push_str(&prefix);
         self.context.push_str(text);
         self.hits.push(HistoryHit {
+            session_block: super::session::managed(source),
             evidence: EvidenceRef {
                 part_id: part_id.into(),
                 byte_start: range.start,
@@ -180,7 +182,7 @@ impl HistoryAssembly {
         at_event_limit: bool,
     ) -> EngineResult<bool> {
         let base = seeds[0].1;
-        let speaker = source.actor.as_deref().unwrap_or(&source.role);
+        let speaker = source.transcript_speaker();
         let mut parts = HashMap::new();
         let mut whole_bytes: usize = 0;
         for part in source.parts.iter().filter(|p| !p.text.is_empty()) {

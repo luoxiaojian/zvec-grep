@@ -149,6 +149,7 @@ pub enum HistoryAction {
     Context,
     Stream,
     Apply,
+    ApplySession,
     Get,
     Search,
     Read,

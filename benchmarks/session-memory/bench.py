@@ -26,10 +26,11 @@ DATA = {
 }
 PATCH = HERE / "omni.patch"
 QWEN_PATCH = HERE / "qwen.patch"
+SESSION_PATCH = HERE / "locomo-session.patch"
 CLIENT = HERE / "session_client.py"
 TOP_K = 20
 EXPECTED = {"lme": 500, "locomo": 1540}
-PROTOCOL = ("omni", "patch_sha256", "qwen_sha256", "adapter_sha256", "data_sha256", "top_k")
+PROTOCOL = ("omni", "patch_sha256", "qwen_sha256", "session_patch_sha256", "adapter_sha256", "data_sha256", "top_k")
 
 
 def git(*args):
@@ -39,7 +40,8 @@ def git(*args):
 def check_harness():
     if not (OMNI / ".git").is_dir() or git("rev-parse", "HEAD") != REVISION:
         raise SystemExit("Missing or incompatible OmniMemEval checkout. Run bench.py prepare.")
-    git("apply", "--reverse", "--check", str(PATCH), str(QWEN_PATCH))
+    for patch in (PATCH, QWEN_PATCH, SESSION_PATCH):
+        git("apply", "--reverse", "--check", str(patch))
     if (OMNI / "scripts/client_factory/session_client.py").read_bytes() != CLIENT.read_bytes():
         raise SystemExit("Adapter changed. Run bench.py prepare again.")
 
@@ -57,7 +59,7 @@ def prepare():
     if git("rev-parse", "HEAD") != REVISION:
         raise SystemExit(f"Unexpected OmniMemEval revision under {OMNI}")
     # Allow the original bridge to be upgraded without resetting its checkout.
-    for patch in (PATCH, QWEN_PATCH):
+    for patch in (PATCH, QWEN_PATCH, SESSION_PATCH):
         if subprocess.run(["git", "-C", OMNI, "apply", "--check", str(patch)],
                           stderr=subprocess.DEVNULL).returncode == 0:
             git("apply", str(patch))
@@ -73,6 +75,7 @@ def digest(path):
 
 def protocol(source):
     return dict(omni=REVISION, patch_sha256=digest(PATCH), qwen_sha256=digest(QWEN_PATCH),
+                session_patch_sha256=digest(SESSION_PATCH),
                 data_sha256=digest(source), adapter_sha256=digest(CLIENT), top_k=TOP_K)
 
 
@@ -153,7 +156,8 @@ def run(args):
             if not os.access(binary, os.X_OK) or not binary.is_file():
                 raise SystemExit(f"Build the native Rust CLI or supply --zg. Missing {binary}")
             env["ZG_BIN"] = str(binary)
-            metadata.update(zg=str(binary), zg_sha256=digest(binary), embedding=EMBEDDING)
+            metadata.update(zg=str(binary), zg_sha256=digest(binary), embedding=EMBEDDING,
+                            granularity="session" if args.suite == "locomo" else "message")
         out.mkdir(parents=True)
     else:
         if not (out / ".step_2_done").is_file():
@@ -207,6 +211,8 @@ def compare(suite, version, include_cachly, include_history=False):
         if not (out / ".answer_complete").is_file():
             raise SystemExit(f"Incomplete run: {out}")
         config = json.loads((out / "answer.json").read_text())
+        # Archived runs predate the separate LoCoMo transcript patch.
+        config.setdefault("session_patch_sha256", None)
         signature = [config[k] for k in (*PROTOCOL, "answer_model", "judge_model")]
         if reference is not None and signature != reference:
             raise SystemExit(f"Incompatible evaluation settings: {out}")

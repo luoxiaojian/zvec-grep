@@ -22,6 +22,7 @@ fn member(
     };
     let score = |rank| HistoryRouteScore { rank, score: 1.0 };
     Member {
+        session_block: false,
         evidence,
         role: "user".into(),
         actor: None,
@@ -461,4 +462,37 @@ fn record_similarity_pools_each_revision_and_can_score_lexical_only_nominations(
     assert_eq!(scores[2], 0.);
     req.record_similarity_percent = 101;
     assert!(req.validate().is_err());
+}
+
+#[test]
+fn reserved_id_and_session_role_preserve_plain_message_rendering() {
+    let mut msg: HistoryMessage = serde_json::from_value(serde_json::json!({
+        "scope":"s","branch":"main","snapshot":1,"revision":1,"seq":1,
+        "event_id":super::super::session::block_id("main","day",0),
+        "session_instance":"day","source_order":0,"role":"session","metadata":null,"extra":{},
+        "parts":[{"part_id":"body","kind":"text","text":"Pat: source"}]
+    }))
+    .expect("raw source fixture");
+    let plain = Member::from_message(&msg, "body").expect("plain member");
+    assert_eq!(plain.rendered(), "session: Pat: source");
+    assert_eq!(plain.embedding_header(128), "session: ");
+    msg.metadata = serde_json::json!({"session_block_version":1,"members":[]});
+    let block = Member::from_message(&msg, "body").expect("managed member");
+    assert_eq!(block.rendered(), "Pat: source");
+    assert!(block.embedding_header(128).is_empty());
+    let request = HistorySearch::new("s".into(), "source".into());
+    let plain = pack(&request, 1, vec![plain], None);
+    let native = pack(&request, 1, vec![block], None);
+    assert!(!plain.hits[0].session_block);
+    assert!(
+        serde_json::to_value(&plain.hits[0])
+            .expect("raw hit")
+            .get("session_block")
+            .is_none()
+    );
+    assert!(native.hits[0].session_block);
+    assert_eq!(
+        serde_json::to_value(&native.hits[0]).expect("block hit")["session_block"],
+        true
+    );
 }

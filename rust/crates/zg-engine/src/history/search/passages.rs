@@ -11,6 +11,10 @@ impl Member {
     /// Keep short speaker/time headers in the embedding. An arbitrarily large
     /// metadata value cannot consume the entire embedding input.
     pub(super) fn embedding_header(&self, budget: usize) -> String {
+        if self.session_block {
+            // The block transcript already contains every supplied speaker label.
+            return String::new();
+        }
         let speaker = self.actor.as_deref().unwrap_or(&self.role);
         let speaker_missing = !self
             .text
@@ -39,6 +43,7 @@ impl Member {
         evidence.byte_start = range.start;
         evidence.byte_end = range.end;
         Self {
+            session_block: self.session_block,
             evidence,
             role: self.role.clone(),
             actor: self.actor.clone(),
@@ -93,6 +98,9 @@ pub(super) fn ranges(text: &str, budget: usize) -> EngineResult<Vec<Range<usize>
 }
 
 pub(super) fn lexical_span(member: &Member, query: &str, budget: usize) -> EngineResult<Member> {
+    if member.session_block {
+        return Ok(member.clone());
+    }
     let spans = ranges(&member.text, budget - member.embedding_header(budget).len())?;
     if let [span] = spans.as_slice() {
         return Ok(member.span(span));

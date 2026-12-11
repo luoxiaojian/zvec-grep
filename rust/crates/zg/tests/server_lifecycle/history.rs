@@ -121,6 +121,52 @@ fn bound_history_reads_match_direct_server_and_mcp() -> Result<(), Box<dyn Error
 }
 
 #[test]
+fn session_blocks_round_trip_in_direct_and_server_modes() -> Result<(), Box<dyn Error>> {
+    let _permit = server_test_permit();
+    let binary = Path::new(env!("CARGO_BIN_EXE_zg"));
+    let home = TempDir::new()?;
+    let (mut guard, _) = start_server(binary, &home, "agent", None, |_| {})?;
+    for (writer, reader) in [("direct", "server"), ("server", "direct")] {
+        let root = TempDir::new()?;
+        let run = |mode, action, request: &Value| {
+            history_cli(binary, root.path(), home.path(), mode, action, request)
+        };
+        let session = json!({"scope":"alice","session_instance":"ride","turns":[
+            {"id":"d1","speaker":"Alex","text":"What did you buy?"},
+            {"id":"d2","speaker":"Sam","text":"A blue helmet."}
+        ]});
+        let apply = run(writer, "apply-session", &session)?;
+        assert_command_success(&apply);
+        let receipt: Value = serde_json::from_slice(&apply.stdout)?;
+        assert_eq!(
+            receipt["blocks"].as_array().ok_or("missing blocks")?.len(),
+            1
+        );
+        let members = &receipt["blocks"][0]["members"];
+        assert_eq!(members[0]["turn_id"], "d1");
+        assert_eq!(members[1]["turn_id"], "d2");
+        let replay = run(reader, "apply-session", &session)?;
+        assert_command_success(&replay);
+        let replay: Value = serde_json::from_slice(&replay.stdout)?;
+        assert_eq!(replay["snapshot"], receipt["snapshot"]);
+        assert_eq!(replay["blocks"], receipt["blocks"]);
+        let query = json!({"scope":"alice","query":"helmet","mode":"lexical"});
+        let found = run(reader, "search", &query)?;
+        assert_command_success(&found);
+        assert_eq!(found.stdout, run(writer, "search", &query)?.stdout);
+        let found: Value = serde_json::from_slice(&found.stdout)?;
+        let hit = &found["hits"][0];
+        assert_eq!(
+            hit["evidence"]["event_id"],
+            receipt["blocks"][0]["event_id"]
+        );
+        assert_eq!(hit["text"], "Alex: What did you buy?\nSam: A blue helmet.");
+    }
+    assert_command_success(&guard.stop()?);
+    Ok(())
+}
+
+#[test]
 fn live_stream_receipts_are_searchable_before_the_producer_closes() -> Result<(), Box<dyn Error>> {
     let binary = Path::new(env!("CARGO_BIN_EXE_zg"));
     let workspace = TempDir::new()?;

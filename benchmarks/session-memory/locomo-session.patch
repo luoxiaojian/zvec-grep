@@ -1,0 +1,18 @@
+diff --git a/scripts/locomo/locomo_ingestion.py b/scripts/locomo/locomo_ingestion.py
+--- a/scripts/locomo/locomo_ingestion.py
++++ b/scripts/locomo/locomo_ingestion.py
+@@ -200,7 +200,9 @@ def ingest_session(client, session, frame, metadata):
+         spoken = [c for c in session if c.get("speaker") in (metadata["speaker_a"], metadata["speaker_b"])]
+-        messages = [
+-            {**msg, "content": msg["content"] + f" [image: {chat['blip_caption']}]"}
+-            if chat.get("blip_caption") else msg
+-            for chat, msg in zip(spoken, speaker_a_messages)
+-        ]
++        messages = []
++        for chat, msg in zip(spoken, speaker_a_messages):
++            if frame == "zg":
++                msg = {**msg, "content": chat["text"], "caption": chat.get("blip_caption")}
++            elif chat.get("blip_caption"):
++                msg = {**msg, "content": msg["content"] + f" [image: {chat['blip_caption']}]"}
++            messages.append(msg)
+         inject_time(messages, dt, frame)

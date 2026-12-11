@@ -426,10 +426,16 @@ fn main_help() -> String {
 }
 
 const HISTORY_HELP: &str = r#"Usage:
-  zg --history apply|stream|get|search|read|context [--root DIR] [--mode auto|direct|server]
+  zg --history apply|apply-session|stream|get|search|read|context [--root DIR] [--mode auto|direct|server]
 
 Use stdin for requests and stdout for JSON receipts or results.
 apply accepts one event or an ordered array, committed in one transaction.
+apply-session renders an ordered session as speaker-labelled text with optional
+captions. It packs whole turns into blocks of up to 1500 UTF-8 bytes, splitting
+oversized turns, and returns a map from block bytes to source fields. Filter
+blocks by session, block order or supplied normalized time. Speaker names are
+searchable in the text. Resend the full session with stable turn IDs to append,
+edit or remove turns. Use expected_snapshot for conditional updates.
 stream accepts successive JSON events or batches (e.g. JSONL) and flushes a
 receipt after every committed document. Replays reuse the idempotency key.
 get returns a complete event, including metadata, by scope, branch and event_id.
@@ -440,6 +446,7 @@ max_bytes. It fills in whole cited events when they fit the byte budget.
 
 Examples:
   echo '{"scope":"notes","kind":"append","event_id":"m1","session_instance":"s1","source_order":1,"role":"user","idempotency_key":"m1-v1","parts":[{"part_id":"p1","kind":"text","text":"I paid $120 for the helmet."}]}' | zg --history apply
+  echo '{"scope":"notes","session_instance":"ride","turns":[{"id":"d1","speaker":"Alex","text":"Which helmet?"},{"id":"d2","speaker":"Sam","text":"The blue one."}]}' | zg --history apply-session
   echo '{"scope":"notes","query":"helmet","mode":"lexical"}' | zg --history search
 
 Store: .zvec-grep/history/events.zvec in the explicit workspace root.

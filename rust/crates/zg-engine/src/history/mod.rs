@@ -6,6 +6,7 @@ mod events;
 mod legacy;
 mod lexical;
 pub mod search;
+pub mod session;
 mod store;
 pub mod types;
 
@@ -68,6 +69,7 @@ impl HistoryOptions {
 #[serde(rename_all = "snake_case", tag = "op", content = "input")]
 pub enum HistoryOperation {
     Apply(Vec<EventEnvelope>),
+    ApplySession(session::HistorySessionWrite),
     Context(assembly::HistoryContextRequest),
     Search(HistorySearch),
     Get {
@@ -87,6 +89,7 @@ pub enum HistoryOperation {
 #[serde(untagged)]
 pub enum HistoryReply {
     Applied { receipts: Vec<WriteReceipt> },
+    SessionApplied(session::SessionWriteResult),
     Assembled(assembly::HistoryAssembly),
     Found(Box<HistorySearchResult>),
     Event { event: Box<HistoryMessage> },

@@ -86,6 +86,9 @@ async fn run(
         HistoryAction::Apply => {
             HistoryOperation::Apply(serde_json::from_reader::<_, Batch>(input)?.into_events())
         }
+        HistoryAction::ApplySession => {
+            HistoryOperation::ApplySession(serde_json::from_reader(input)?)
+        }
         HistoryAction::Get => {
             let GetInput {
                 scope,

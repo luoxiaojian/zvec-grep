@@ -199,6 +199,9 @@ impl HistorySearch {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct HistoryHit {
+    /// The stored text already contains the block's turn-by-turn speaker labels.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_block: bool,
     pub evidence: EvidenceRef,
     pub role: String,
     pub actor: Option<String>,
@@ -276,7 +279,9 @@ pub struct HistorySearchResult {
     pub candidates: Vec<HistoryCandidateTrace>,
 }
 
+#[derive(Clone)]
 struct Member {
+    session_block: bool,
     evidence: EvidenceRef,
     role: String,
     actor: Option<String>,
@@ -299,6 +304,7 @@ impl Member {
                 EngineError::storage_failure("history index referenced a missing part")
             })?;
         Ok(Self {
+            session_block: super::session::managed(message),
             evidence: EvidenceRef {
                 scope: message.scope.clone(),
                 branch: message.branch.clone(),
@@ -323,7 +329,11 @@ impl Member {
 
     fn rendered(&self) -> String {
         super::assembly::render_hit(
-            self.actor.as_deref().unwrap_or(&self.role),
+            if self.session_block {
+                ""
+            } else {
+                self.actor.as_deref().unwrap_or(&self.role)
+            },
             self.recorded_time.as_ref(),
             &self.text,
         )
@@ -574,6 +584,7 @@ fn pack(
             }
             context.push_str(&rendered);
             hits.push(HistoryHit {
+                session_block: member.session_block,
                 evidence: member.evidence.clone(),
                 role: member.role.clone(),
                 actor: member.actor.clone(),

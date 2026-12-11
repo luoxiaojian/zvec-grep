@@ -1,4 +1,4 @@
-"""OmniMemEval memory clients. Only rendered messages enter a zg workspace."""
+"""OmniMemEval memory clients for an isolated conversation workspace."""
 
 import hashlib
 import json
@@ -8,10 +8,12 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 EMBEDDING = "local/potion-retrieval-32m"
 HEADER = re.compile(r"#([1-9]\d*) (s\d+-m\d+\.txt):([1-9]\d*)-([1-9]\d*)")
+CONTEXT_BYTES = 24576
 
 
 def parse_hits(output, limit):
@@ -37,6 +39,8 @@ def render(message):
     speaker = message.get("name") or message["role"]
     if not content.startswith(f"{speaker}:"):
         content = f"{speaker}: {content}"
+    if message.get("caption"):
+        content += f" [image: {message['caption']}]"
     stamp = message.get("chat_time")
     return f"[{stamp}] {content}" if stamp else content
 
@@ -89,18 +93,84 @@ class RecentClient:
         result = "\n".join((corpus / name).read_bytes().decode() for name in selected)
         trace = dict(user_id=user_id, query=query, native_hits=hits, selected=selected,
                      build_s=build_s, total_s=time.monotonic() - started)
-        with self.lock, (self.root / "retrieval.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(trace, ensure_ascii=False) + "\n")
+        self._trace("retrieval", trace)
         return result
+
+    def _trace(self, name, trace):
+        with self.lock, (self.root / f"{name}.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(trace, ensure_ascii=False) + "\n")
 
 
 class ZgClient(RecentClient):
-    def _run(self, corpus, *args):
+    def add(self, messages, user_id, *, session_key):
+        store = self._store(user_id)
+        workspace = store / "history"
+        # LoCoMo's session_N is a complete session snapshot. LongMemEval uses
+        # <user>_lme_exper_session_N. Reopen persisted stores in their original format.
+        session_no = re.fullmatch(r"session_(\d+)", session_key)
+        if (store / "messages").is_dir() or (not workspace.is_dir() and not session_no):
+            return super().add(messages, user_id, session_key=session_key)
+        if not session_no:
+            raise ValueError("Expected a LoCoMo session key in a session-block store")
+        session = f"s{int(session_no[1]):06d}"
+        turns = []
+        for i, msg in enumerate(messages):
+            speaker = msg.get("name") or msg["role"]
+            turn = dict(id=f"{session}-m{i:06d}", speaker=speaker, text=msg["content"])
+            if msg.get("caption"):
+                turn["caption"] = msg["caption"]
+            turns.append(turn)
+        payload = dict(scope=store.name, session_instance=session, turns=turns)
+        stamps = {msg.get("chat_time") for msg in messages}
+        if len(stamps) > 1:
+            raise ValueError("LoCoMo session has inconsistent source timestamps")
+        if stamps and (stamp := stamps.pop()):
+            recorded = dict(literal=stamp, origin="session", precision="minute")
+            try:
+                date = datetime.fromisoformat(stamp)
+            except ValueError:
+                date = None
+            if date is not None and date.utcoffset() is not None:
+                recorded["normalized_unix_ms"] = int(date.timestamp() * 1000)
+            payload["recorded_time"] = recorded
+        workspace.mkdir(parents=True, exist_ok=True)
+        receipt = self._history(workspace, "apply-session", payload)
+        self._trace("ingestion", dict(user_id=user_id, session=session, request=payload, receipt=receipt))
+
+    def search(self, query, user_id, top_k):
+        store = self._store(user_id)
+        workspace = store / "history"
+        if not workspace.is_dir():
+            return super().search(query, user_id, top_k)
+        if top_k <= 0:
+            raise ValueError("top_k must be positive")
+        started = time.monotonic()
+        ranked = self._history(workspace, "search", dict(
+            scope=store.name, query=query, mode="hybrid", embedding=EMBEDDING,
+            vector_projection="attributed", fusion="min_max", vector_reserve=0,
+            limit=top_k, candidate_limit=max(100, top_k), max_bytes=CONTEXT_BYTES))
+        seeds = [hit["evidence"] for hit in ranked["hits"]]
+        delivered = self._history(workspace, "context", dict(
+            scope=store.name, snapshot=ranked["snapshot"], seeds=seeds, max_bytes=CONTEXT_BYTES))
+        self._trace("retrieval", dict(user_id=user_id, query=query, granularity="session",
+                    search=ranked, delivery=delivered, total_s=time.monotonic() - started))
+        return delivered["context"]
+
+    def _history(self, workspace, action, payload):
+        result = self._run(workspace, "--history", action, "--root", str(workspace),
+                           payload=payload)
+        return json.loads(result.stdout)
+
+    def _run(self, corpus, *args, payload=None):
         # Avoid inheriting model credentials or the user's zg configuration.
         env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG") if k in os.environ}
         env["ZVEC_GREP_HOME"] = os.environ["ZG_BENCH_HOME"]
-        command = [os.environ["ZG_BIN"], *args, "--mode", "direct", "--color", "never"]
-        result = subprocess.run(command, cwd=corpus, env=env, stdin=subprocess.DEVNULL,
+        command = [os.environ["ZG_BIN"], *args, "--mode", "direct"]
+        if payload is None:
+            command += ["--color", "never"]
+        result = subprocess.run(command, cwd=corpus, env=env,
+                                stdin=subprocess.DEVNULL if payload is None else None,
+                                input=None if payload is None else json.dumps(payload, ensure_ascii=False),
                                 capture_output=True, encoding="utf-8", timeout=600)
         if result.returncode:
             raise RuntimeError(f"zg exited {result.returncode}: {result.stderr[-1500:]}")

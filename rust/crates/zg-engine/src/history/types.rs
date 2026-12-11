@@ -133,7 +133,7 @@ pub struct HistoryPart {
     pub extra: ExtraFields,
 }
 
-fn main_branch() -> String {
+pub(super) fn main_branch() -> String {
     "main".to_owned()
 }
 

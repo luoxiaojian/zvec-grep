@@ -73,9 +73,19 @@ impl HistoryStore {
         snapshot: i64,
         filter: &HistoryFilter,
     ) -> HistoryResult<Vec<HistoryMessage>> {
-        let db = self.backend()?;
-        let selected =
-            events::visible_rows(&db, scope, branch, snapshot, filter, "revision", None)?;
+        let mut messages = Self::load_messages(&self.backend()?, scope, branch, snapshot, filter)?;
+        messages.retain(|msg| !super::session::retired(msg));
+        Ok(messages)
+    }
+
+    pub(super) fn load_messages(
+        db: &Backend,
+        scope: &str,
+        branch: &str,
+        snapshot: i64,
+        filter: &HistoryFilter,
+    ) -> HistoryResult<Vec<HistoryMessage>> {
+        let selected = events::visible_rows(db, scope, branch, snapshot, filter, "revision", None)?;
         let ids: Vec<_> = selected.into_iter().map(|r| r.id).collect();
         let mut messages = db
             .get_many(&ids)?

@@ -178,6 +178,21 @@ impl EmbeddingModel for Model2VecEmbeddingModel {
         &self.info
     }
 
+    async fn document_token_count(&self, text: &str) -> Result<Option<usize>, ModelError> {
+        let loaded = self.state.lock().await.loaded.clone();
+        let Some(loaded) = loaded else {
+            return Ok(None);
+        };
+        let prefixed;
+        let input = if let Some(prefix) = self.entry.document_prefix {
+            prefixed = format!("{prefix}{text}");
+            &prefixed
+        } else {
+            text
+        };
+        Ok(Some(loaded.tokenizer.encode(input)?.len()))
+    }
+
     fn concurrency_defaults(&self) -> EmbeddingConcurrencyDefaults {
         EmbeddingConcurrencyDefaults {
             initial: self.entry.default_concurrency.max(1),

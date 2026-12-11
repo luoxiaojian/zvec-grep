@@ -79,6 +79,12 @@ impl EngineService {
                         receipts: store.apply_batch(&events)?,
                     })
                 }
+                HistoryOperation::ApplySession(request) => {
+                    let (_, store) = crate::history::open(&root, true)?;
+                    Ok(HistoryReply::SessionApplied(
+                        crate::history::session::apply(&store, &request)?,
+                    ))
+                }
                 HistoryOperation::Context(request) => {
                     let (_, store) = crate::history::open(&root, false)?;
                     Ok(HistoryReply::Assembled(crate::history::assembly::assemble(

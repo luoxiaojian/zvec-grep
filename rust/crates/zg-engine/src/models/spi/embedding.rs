@@ -175,6 +175,11 @@ pub trait EmbeddingModel: Send + Sync {
         Ok(())
     }
 
+    /// Exact size of a document input when the prepared backend exposes its tokenizer.
+    async fn document_token_count(&self, _text: &str) -> Result<Option<usize>, ModelError> {
+        Ok(None)
+    }
+
     /// Embeds a batch of inputs, producing one vector per inner content list.
     /// Content items within an input are ordered and jointly represented by that vector.
     /// Every item must have a declared content kind and satisfy the backend's input limits.

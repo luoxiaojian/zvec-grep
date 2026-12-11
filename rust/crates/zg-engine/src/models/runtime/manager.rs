@@ -651,6 +651,19 @@ impl ModelRuntimeLease {
         }
     }
 
+    pub(crate) async fn document_token_count(
+        &self,
+        text: &str,
+    ) -> Result<Option<usize>, ModelError> {
+        self.inner
+            .entry
+            .runtime
+            .model
+            .embedding()
+            .document_token_count(text)
+            .await
+    }
+
     pub(crate) fn info(&self) -> &EmbeddingModelInfo {
         self.inner.entry.runtime.model.embedding().info()
     }
