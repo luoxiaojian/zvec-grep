@@ -11,6 +11,27 @@ from session_client import ZgClient
 
 
 class NativeTest(unittest.TestCase):
+    def test_locomo_returns_twenty_full_blocks_over_24_kib(self):
+        binary = os.environ.get("ZG_BIN", str(HERE.parents[1] / "rust/target/release/zg"))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, ZG_SESSION_DIR=tmp, ZG_BIN=binary, ZG_BENCH_HOME=str(ARTIFACTS / "zg-home")
+        ):
+            client = ZgClient()
+            # Each complete utterance fits its own block and no two fit together.
+            turns = [dict(name="Ann", content=f"Stop {i}: " + "We saw a green bicycle. " * 58)
+                     for i in range(21)]
+            client.add(turns, "u", session_key="session_1")
+            context = client.search("Where was the green bicycle?", "u", 20)
+            trace = json.loads((client.root / "retrieval.jsonl").read_text())
+            candidates = sorted(trace["search"]["candidates"], key=lambda c: c["packing_rank"])
+            hits = trace["delivery"]["hits"]
+            self.assertEqual(len(candidates), 21)
+            self.assertEqual([h["evidence"] for h in hits], [c["evidence"] for c in candidates[:20]])
+            lines = context.splitlines()
+            self.assertGreater(len(context.encode()), 24_576)
+            self.assertEqual(len(set(lines)), 20)
+            self.assertLessEqual(set(lines), {"Ann: " + turn["content"] for turn in turns})
+
     def test_hybrid_fetch_and_cleanup(self):
         binary = os.environ.get("ZG_BIN", str(HERE.parents[1] / "rust/target/release/zg"))
         with tempfile.TemporaryDirectory() as tmp, patch.dict(

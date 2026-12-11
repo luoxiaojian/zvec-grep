@@ -111,8 +111,10 @@ python bench.py compare lme --version v1 --cachly
   and packs them into blocks of up to 1,500 UTF-8 bytes within that session.
   The unchanged question goes to native hybrid search with local Potion.
   Search takes up to 100 candidates per route and ranks up to 20 hits.
-  The context reader fetches their source blocks at the same snapshot within
-  24,576 UTF-8 bytes. LongMemEval uses its existing message-file index. For
+  The context reader returns those full blocks at the same snapshot. The
+  LoCoMo run limits the number of results to 20 and passes the returned text
+  to the answer stage without an additional memory byte or token budget.
+  LongMemEval uses its existing message-file index. For
   its top 20 hybrid hits, zg fetches each full message once in first-hit order.
 - Live `cachly` uses upstream's own add/search/delete client and returns up to
   20 records. All three use one store per LoCoMo conversation, including
@@ -145,10 +147,17 @@ python bench.py compare lme --version v1 --cachly
   and lazy index build time. Every zg query includes CLI startup. Keep the
   artifacts private and outside Git.
 
-The LoCoMo retrieval-only comparison in
-[`session-granularity-v1`](artifacts/session-granularity-v1/index.html) runs the
+The [LoCoMo top-20 retrieval comparison](artifacts/locomo-benchmark-top20-v1/index.html)
+compares the live zg adapter with the archived live Cachly responses. For a
+fresh zg run, use `python bench.py retrieve locomo zg --version <new-version>`.
+The report covers all 1,540 queries and measures complete evidence on the
+1,527 with fully mapped annotations. It also reports actual memory lengths.
+
+The separate fixed-budget experiment in
+[`session-granularity-v1`](artifacts/session-granularity-v1/index.html) ran the
 same questions through native message and session-block indexes with local
-Potion, MinMax fusion, a 20-hit limit and identical per-question token caps.
+Potion, MinMax fusion, a 20-hit limit, a 24,576-byte limit and identical
+per-question token caps derived from an earlier zg run.
 It counts a question as complete when the final reader text contains every
 byte of each annotated message body and its supplied caption. Of 1,540
 questions, 1,527 have fully mapped evidence. The report links both traces and

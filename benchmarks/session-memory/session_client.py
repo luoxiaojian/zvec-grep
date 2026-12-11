@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime
@@ -13,7 +14,6 @@ from pathlib import Path
 
 EMBEDDING = "local/potion-retrieval-32m"
 HEADER = re.compile(r"#([1-9]\d*) (s\d+-m\d+\.txt):([1-9]\d*)-([1-9]\d*)")
-CONTEXT_BYTES = 24576
 
 
 def parse_hits(output, limit):
@@ -145,13 +145,15 @@ class ZgClient(RecentClient):
         if top_k <= 0:
             raise ValueError("top_k must be positive")
         started = time.monotonic()
+        # OmniMemEval limits the number of records. The native API also takes a
+        # byte ceiling, so use the largest string size on this host at both stages.
         ranked = self._history(workspace, "search", dict(
             scope=store.name, query=query, mode="hybrid", embedding=EMBEDDING,
             vector_projection="attributed", fusion="min_max", vector_reserve=0,
-            limit=top_k, candidate_limit=max(100, top_k), max_bytes=CONTEXT_BYTES))
+            limit=top_k, candidate_limit=max(100, top_k), max_bytes=sys.maxsize))
         seeds = [hit["evidence"] for hit in ranked["hits"]]
         delivered = self._history(workspace, "context", dict(
-            scope=store.name, snapshot=ranked["snapshot"], seeds=seeds, max_bytes=CONTEXT_BYTES))
+            scope=store.name, snapshot=ranked["snapshot"], seeds=seeds, max_bytes=sys.maxsize))
         self._trace("retrieval", dict(user_id=user_id, query=query, granularity="session",
                     search=ranked, delivery=delivered, total_s=time.monotonic() - started))
         return delivered["context"]
