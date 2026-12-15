@@ -603,6 +603,8 @@ pub struct QueryArgs {
     pub force_direct: bool,
     #[arg(long)]
     pub rg: bool,
+    #[arg(long = "rev", value_name = "REV", requires = "rg", value_parser = parse_revision)]
+    pub revision: Option<String>,
     #[arg(long)]
     pub debug: bool,
     #[arg(long)]
@@ -702,6 +704,11 @@ pub use zg_engine::api::relationships::Direction;
 #[derive(Debug, Args)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct IndexArgs {
+    /// Manage the separate managed-rg Git index.
+    #[arg(long)]
+    pub rg: bool,
+    #[arg(long = "rev", value_name = "REV", requires = "rg", conflicts_with = "drop", value_parser = parse_revision)]
+    pub revision: Option<String>,
     #[command(flatten)]
     pub fts: FtsArgs,
     /// Keep the requested filters unchanged even in code-dominant workspaces.
@@ -850,6 +857,11 @@ pub enum CliPlan {
         operation: IndexOperation,
         output: OutputOptions,
     },
+    RgIndex {
+        root: PathBuf,
+        home: Option<PathBuf>,
+        operation: RgIndexOperation,
+    },
     Status {
         mode: ClientMode,
         home: Option<PathBuf>,
@@ -893,6 +905,12 @@ pub enum IndexOperation {
     Drop(InfoOptions),
 }
 
+#[derive(Debug, Eq, PartialEq)]
+pub enum RgIndexOperation {
+    Build { revision: String },
+    Drop,
+}
+
 #[derive(Debug)]
 pub enum ServerPlan {
     Stdio(ServerStartArgs),
@@ -904,6 +922,8 @@ pub enum ServerPlan {
 
 #[derive(Debug, Error)]
 pub enum CliError {
+    #[error("--rev cannot be combined with --rg --files")]
+    FilesWithRevision,
     #[error(
         "--limit cannot be combined with --rg --files; use glob or type filters to narrow the file list"
     )]
@@ -942,6 +962,8 @@ pub enum CliError {
     InvalidModifiedRange,
     #[error("zg --index --drop cannot be combined with indexing options")]
     DropWithIndexOptions,
+    #[error("zg --index --rg cannot be combined with workspace indexing options")]
+    RgWithIndexOptions,
     #[error("use `zg --server --stdio` or choose one of: on, off, status, run")]
     MissingServerAction,
     #[error("--stdio cannot be combined with a server action")]
@@ -1426,6 +1448,7 @@ fn query_option_with_value(value: &str) -> bool {
     matches!(
         value,
         "--mode"
+            | "--rev"
             | "--preview"
             | "--color"
             | "--limit"
@@ -1457,6 +1480,7 @@ fn query_option_with_value(value: &str) -> bool {
 
 fn query_attached_option(value: &str) -> bool {
     value.starts_with("--mode=")
+        || value.starts_with("--rev=")
         || value.starts_with("--preview=")
         || value.starts_with("--color=")
         || value.starts_with("--limit=")
@@ -1635,6 +1659,9 @@ fn query_plan(mut args: QueryArgs, current_dir: PathBuf) -> Result<CliPlan, CliE
         let parsed = managed_rg::parse_rg_args(&args.values, true)?;
         files = parsed.files;
         null = parsed.null;
+        if files && args.revision.is_some() {
+            return Err(CliError::FilesWithRevision);
+        }
         parsed.request
     } else {
         let positional_query = args.positional_query_parts().collect::<Vec<_>>().join(" ");
@@ -1685,6 +1712,10 @@ fn query_plan(mut args: QueryArgs, current_dir: PathBuf) -> Result<CliPlan, CliE
         .map(|path| resolve_from(&current_dir, Some(&path)));
     request.limit = args.limit;
     if request.rg {
+        request.revision = args.revision;
+        if request.revision.is_some() {
+            request.revision_home.clone_from(&home);
+        }
         request.rg_options.modified_after_epoch_ms = args.modified_after;
         request.rg_options.modified_before_epoch_ms = args.modified_before;
     }
@@ -1749,20 +1780,17 @@ fn is_path_query(query: &str) -> bool {
             }))
 }
 
+fn parse_revision(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() || value.starts_with('-') {
+        return Err("expected a Git revision".into());
+    }
+    Ok(value.to_owned())
+}
+
 fn index_plan(mut args: IndexArgs, current_dir: &Path) -> Result<CliPlan, CliError> {
-    args.model_cache = args
-        .model_cache
-        .map(|path| resolve_from(current_dir, Some(&path)));
     let root = resolve_from(current_dir, args.root.as_deref());
-    let mode = resolve_client_mode(args.mode)?;
-    let home = args.home.clone();
-    let output = OutputOptions {
-        debug: args.debug,
-        color: args.color.unwrap_or_default(),
-        ..OutputOptions::default()
-    };
-    if args.drop {
-        if args.rebuild
+    if (args.rg || args.drop)
+        && (args.rebuild
             || args.index_dir.is_some()
             || args.graph.is_some()
             || args.no_auto_code_filter
@@ -1778,10 +1806,39 @@ fn index_plan(mut args: IndexArgs, current_dir: &Path) -> Result<CliPlan, CliErr
             || args.debug
             || !args.files.is_empty()
             || !args.file_types.is_empty()
-            || !args.excluded_file_types.is_empty()
-        {
-            return Err(CliError::DropWithIndexOptions);
-        }
+            || !args.excluded_file_types.is_empty())
+    {
+        return Err(if args.rg {
+            CliError::RgWithIndexOptions
+        } else {
+            CliError::DropWithIndexOptions
+        });
+    }
+    if args.rg {
+        let operation = if args.drop {
+            RgIndexOperation::Drop
+        } else {
+            RgIndexOperation::Build {
+                revision: args.revision.unwrap_or_else(|| "HEAD".to_owned()),
+            }
+        };
+        return Ok(CliPlan::RgIndex {
+            root,
+            home: args.home,
+            operation,
+        });
+    }
+    args.model_cache = args
+        .model_cache
+        .map(|path| resolve_from(current_dir, Some(&path)));
+    let mode = resolve_client_mode(args.mode)?;
+    let home = args.home.clone();
+    let output = OutputOptions {
+        debug: args.debug,
+        color: args.color.unwrap_or_default(),
+        ..OutputOptions::default()
+    };
+    if args.drop {
         return Ok(CliPlan::Index {
             mode,
             home,
@@ -1999,7 +2056,7 @@ pub fn parse_modified_time(value: &str) -> Result<u64, String> {
 mod tests {
     use super::{
         Cli, CliError, CliPlan, CommandLine, ConfigAction, ConfigArgs, FileFormat, FtsAction,
-        IndexOperation, QueryFilter, parse_byte_size, parse_modified_time,
+        IndexOperation, QueryFilter, RgIndexOperation, parse_byte_size, parse_modified_time,
     };
     use std::{ffi::OsString, path::PathBuf};
 
@@ -2008,6 +2065,117 @@ mod tests {
             .expect("parse")
             .into_plan(std::env::temp_dir())
             .expect("plan")
+    }
+
+    #[test]
+    fn rg_index_management_is_separate_from_workspace_indexing() {
+        let CliPlan::RgIndex {
+            root, operation, ..
+        } = plan(&["zg", "--index", "--rg"])
+        else {
+            panic!("rg index")
+        };
+        assert_eq!(root, std::env::temp_dir());
+        assert_eq!(
+            operation,
+            RgIndexOperation::Build {
+                revision: "HEAD".into()
+            }
+        );
+        for mode in ["direct", "server", "auto"] {
+            let CliPlan::RgIndex {
+                root,
+                home,
+                operation,
+            } = plan(&[
+                "zg", "--mode", mode, "--index", "--rg", "--rev", "HEAD~2", "repo", "--home",
+                "custom",
+            ])
+            else {
+                panic!("rg index")
+            };
+            assert_eq!(home, Some(PathBuf::from("custom")));
+            assert_eq!(root, std::env::temp_dir().join("repo"));
+            assert_eq!(
+                operation,
+                RgIndexOperation::Build {
+                    revision: "HEAD~2".into()
+                }
+            );
+            assert!(matches!(
+                plan(&["zg", "--index", "--rg", "--drop", "--mode", mode, "repo", "--home", "custom"]),
+                CliPlan::RgIndex {
+                    operation: RgIndexOperation::Drop,
+                    home: Some(home),
+                    ..
+                } if home == PathBuf::from("custom")
+            ));
+        }
+    }
+
+    #[test]
+    fn rg_revision_preserves_patterns_paths_and_local_execution() {
+        for mode in ["direct", "server", "auto"] {
+            let CliPlan::Query {
+                mode: actual_mode,
+                request,
+                path_lookup,
+                ..
+            } = plan(&[
+                "zg", "--mode", mode, "--rg", "--rev", "HEAD~1", "-F", "-i", "foo.rs", "src",
+                "--home", "custom",
+            ])
+            else {
+                panic!("rg query")
+            };
+            assert_eq!(actual_mode, super::ClientMode::Direct);
+            assert!(!path_lookup);
+            assert!(
+                request.rg && request.rg_options.fixed_strings && request.rg_options.ignore_case
+            );
+            assert_eq!(request.revision.as_deref(), Some("HEAD~1"));
+            assert_eq!(request.revision_home, Some(PathBuf::from("custom")));
+            assert_eq!(request.query.as_deref(), Some("foo.rs"));
+            assert_eq!(request.rg_paths, [PathBuf::from("src")]);
+        }
+        let CliPlan::Query { request, .. } = plan(&["zg", "--rg", "-e", "--rev", "--rev=main"])
+        else {
+            panic!("rg query")
+        };
+        assert_eq!(request.revision.as_deref(), Some("main"));
+        assert_eq!(request.queries, ["--rev"]);
+        let CliPlan::Query { request, .. } = plan(&["zg", "--rg", "--", "--rev"]) else {
+            panic!("ordinary rg query")
+        };
+        assert!(request.revision.is_none());
+        assert!(request.revision_home.is_none());
+        assert_eq!(request.query.as_deref(), Some("--rev"));
+    }
+
+    #[test]
+    fn reject_missing_or_conflicting_rg_revision_arguments() {
+        for args in [
+            vec!["zg", "--rev", "HEAD", "needle"],
+            vec!["zg", "--index", "--rev", "HEAD"],
+            vec!["zg", "--index", "--rg", "--drop", "--rev", "HEAD"],
+            vec!["zg", "--index", "--rg", "--rev="],
+            vec!["zg", "--rg", "needle", "--rev"],
+            vec!["zg", "--rg", "--rev=--help", "needle"],
+            vec!["zg", "--rg", "--rev", "HEAD", "--rev", "main", "needle"],
+        ] {
+            assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
+        }
+        for args in [
+            vec!["zg", "--rg", "--files", "--rev", "HEAD"],
+            vec!["zg", "--index", "--rg", "--embedding", "model"],
+            vec!["zg", "--index", "--rg", "--index-dir", "tmp"],
+            vec!["zg", "--index", "--rg", "--rebuild"],
+            vec!["zg", "--index", "--rg", "--drop", "--graph"],
+            vec!["zg", "--index", "--rg", "-g", "*.rs"],
+        ] {
+            let cli = Cli::try_parse_from(&args).expect("parse");
+            assert!(cli.into_plan(std::env::temp_dir()).is_err(), "{args:?}");
+        }
     }
 
     #[test]

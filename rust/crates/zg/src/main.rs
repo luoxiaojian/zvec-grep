@@ -17,7 +17,7 @@ use tracing::debug;
 use tracing_subscriber::EnvFilter;
 use zg_cli::{
     Cli, CliPlan, ClientMode, Direction, IndexOperation, InstallOutcome, McpInstallTransport,
-    McpToolset, ServerPlan, ServerStartArgs,
+    McpToolset, RgIndexOperation, ServerPlan, ServerStartArgs,
 };
 use zg_daemon::{DaemonStatus, ListenAddress, McpToolset as DaemonMcpToolset, ServerConfig};
 use zg_daemon_protocol::{DaemonCommand, DaemonReply};
@@ -164,6 +164,21 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             writeln!(zg_cli::stdout(), "{}", env!("CARGO_PKG_VERSION"))?;
             return Ok(ExitCode::SUCCESS);
         }
+        CliPlan::RgIndex {
+            root,
+            home,
+            operation,
+        } => {
+            // Like managed --rg queries, Git index management is local in every mode.
+            let summary = match operation {
+                RgIndexOperation::Build { revision } => {
+                    zg_engine::rg_index::build(root, revision, home.as_deref())?
+                }
+                RgIndexOperation::Drop => zg_engine::rg_index::drop_index(root, home.as_deref())?,
+            };
+            writeln!(zg_cli::stdout(), "{summary}")?;
+            return Ok(ExitCode::SUCCESS);
+        }
         CliPlan::Install(args) if args.upgrade_installed => {
             zg_cli::execute_upgrade_installed(args)?;
             return Ok(ExitCode::SUCCESS);
@@ -284,6 +299,7 @@ fn may_initialize_metal(plan: &CliPlan) -> bool {
             ServerPlan::Stdio(_) | ServerPlan::On(_) | ServerPlan::Off(_) | ServerPlan::Status(_),
         )
         | CliPlan::Files { .. }
+        | CliPlan::RgIndex { .. }
         | CliPlan::Relationships { .. }
         | CliPlan::Status { .. }
         | CliPlan::Auth(_)
@@ -391,7 +407,9 @@ async fn execute_plan(plan: CliPlan) -> Result<ExitCode, Box<dyn Error>> {
         CliPlan::Server(plan) => execute_server_plan(plan).await,
         CliPlan::Install(args) => execute_install_plan(&args).await,
         CliPlan::Uninstall(args) => zg_cli::execute_uninstall(&args).map_err(Into::into),
-        CliPlan::Standalone(_) | CliPlan::Help(_) | CliPlan::Version => Ok(()),
+        CliPlan::Standalone(_) | CliPlan::Help(_) | CliPlan::Version | CliPlan::RgIndex { .. } => {
+            Ok(())
+        }
     }?;
     Ok(ExitCode::SUCCESS)
 }
@@ -1641,6 +1659,9 @@ fn metal_startup_follows_the_process_that_runs_the_model() {
         (&["--index", "--mode", "auto"], true),
         (&["--index", "--mode", "server"], false),
         (&["--index", "--drop", "--mode", "direct"], false),
+        (&["--index", "--rg"], false),
+        (&["--index", "--rg", "--drop"], false),
+        (&["--rg", "--rev", "HEAD", "needle"], false),
         (&["--mode", "server", "--vector", "needle"], false),
         (&["--mode", "auto", "--vector", "needle"], true),
         (&["--mode", "direct", "needle"], true),

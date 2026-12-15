@@ -157,6 +157,13 @@ fn write_rg_context_result(
         writeln!(writer, "{}", heading("No matches.".into()))?;
         return Ok(());
     }
+    // Git matches already exclude LF. Keep every other byte,
+    // including whitespace in the match or the final line of a context window.
+    let revision = result
+        .diagnostics
+        .rg
+        .as_ref()
+        .is_some_and(|rg| rg.revision.is_some());
     let mut previous_path: Option<&Path> = None;
     for item in &result.items {
         if previous_path != Some(item.relative_path.as_path()) {
@@ -174,7 +181,11 @@ fn write_rg_context_result(
             write_pdf_rg_preview(&mut writer, item, color)?;
             continue;
         }
-        let content = item.content.trim_end();
+        let content = if revision {
+            item.content.as_str()
+        } else {
+            item.content.trim_end()
+        };
         let content = if color {
             highlight_ranges(content, lexical_content_ranges(item))
         } else {
@@ -437,14 +448,14 @@ const MAIN_HELP_BODY: &str = r#"Usage:
 
 Search:
   <query>        Search indexed context (no command prefix)
-  --rg           Run managed ripgrep
+  --rg           Run managed ripgrep on working files or a Git revision
 
 Relationships:
   --callers      Show incoming call sites for a symbol
   --callees      Show outgoing call sites for a symbol
 
 Management:
-  --index        Build, rebuild, or drop the workspace index
+  --index        Manage the workspace index or a separate --rg Git index
   --status       Show workspace and index status
   --config       Configure provider credentials, embedding models, and FTS defaults
   --auth         Manage Workspace Remote Embedding authorization
@@ -463,6 +474,8 @@ Examples:
   zg "where authentication is validated"
   zg --fts "AuthService"
   zg --rg -F "AuthService" src
+  zg --index --rg --rev HEAD
+  zg --rg --rev HEAD -Fi "AuthService" src
   zg --rg --files src -g '*.ts'
   zg --index --embedding local/potion-code-16m-v2
   zg --status
@@ -510,6 +523,7 @@ const SEARCH_HELP: &str = r#"Usage:
   zg <query> [options]
   zg --hybrid <query> --fts <query> --vector <query> [--fuse]
   zg --rg [rg-options] <pattern> [path...]
+  zg --rg --rev <rev> [rg-options] <pattern> [path...]
   zg --rg --files [discovery-options] [path...]
 
 Search routes:
@@ -585,6 +599,13 @@ File filters:
   --prefer-symbol                   Prefer exact indexed symbols
 
 Managed --rg uses the embedded Rust regex engine (--engine default).
+By default --rg searches current files, including uncommitted changes.
+From a Git repository root, --rev <rev> searches regular files tracked at that
+revision, including hidden and ignored files. Paths, globs and file types can
+narrow the search. Without a matching --index --rg build, zg reads Git objects
+directly and leaves the index unchanged. All client modes run --rg locally.
+--rev conflicts with --files, --follow, --ignore-file and modification time filters.
+
 Matching: -F, -i/-s/-S, -w/-x, -v, -U, --multiline-dotall, --crlf, -a.
 Bounds: -A/-B/-C, -m/--max-count (per file), -j/--threads (0 = automatic).
 Discovery: -u/-uu/-uuu, --no-ignore-*, --one-file-system, globs and types.
@@ -611,6 +632,17 @@ const INDEX_HELP: &str = r"Usage:
   zg --index [root] [options]
   zg --index [root] --rebuild [options]
   zg --index [root] --drop
+  zg --index --rg [--rev <rev>] [root]
+  zg --index --rg --drop [root]
+
+Git revision search:
+  --rg builds a separate local index for a Git repository root (default: current
+  directory). The revision defaults to HEAD. Up to three Git trees are retained.
+  Use zg --rg --rev <rev> to search. Plain zg --rg still reads working files.
+  Set --home <dir> or ZVEC_GREP_HOME to use the same custom storage directory
+  for building, searching and dropping Git indexes.
+  --rg --drop removes all rg indexes for this repository. These operations skip
+  embedding models and leave the workspace index unchanged.
 
 Index options:
   --index-dir <DIR>                 Save the full workspace storage directory

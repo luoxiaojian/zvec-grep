@@ -105,6 +105,8 @@ impl DirectSearchService {
         let request = LexicalSearchRequest {
             signal: options.signal.clone(),
             root: Some(root.clone()),
+            revision: options.revision,
+            revision_home: options.revision_home,
             patterns: normalized.patterns,
             pattern_files: options.rg_options.pattern_files.clone(),
             paths_selected: use_entity_ranges,
@@ -129,6 +131,14 @@ impl DirectSearchService {
             },
         };
         let mut reply = self.lexical.search(&root, &request).await?;
+        if request.revision.is_some() {
+            // Never enrich a historical result with the workspace's current content.
+            let mut result = context_from_lexical(normalized.display_query, reply, None, false);
+            if let Some(rg) = &mut result.diagnostics.rg {
+                rg.revision = request.revision;
+            }
+            return Ok(result);
+        }
         let mut extracted = extracted::search(
             std::mem::take(&mut reply.extracted_paths),
             &request,
@@ -405,6 +415,7 @@ fn context_from_lexical(
             empty_reason,
             index: None,
             rg: Some(RgDiagnostics {
+                revision: None,
                 unindexed_files: Vec::new(),
                 index_warnings: Vec::new(),
                 backend: reply.diagnostics.backend,
