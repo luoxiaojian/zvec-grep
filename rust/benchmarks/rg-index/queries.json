@@ -1,0 +1,201 @@
+{
+  "benchmark": "AACR-Bench v2.1, 93c953cb5abf6bebe2c24871fd9a8000c865e84d",
+  "ocr": "v1.14.6 9791d18ca4efa33e750492351ca764d655128d81",
+  "model": "qwen3.8-flash",
+  "cases": [
+    {
+      "id": "12",
+      "repo": "microsoft/typescript-go",
+      "pr": "https://github.com/microsoft/typescript-go/pull/831",
+      "merge_base": "d851a61fc472fd4e50f0d23b84bd6f102bec3a6e",
+      "head": "b970689fe86e0b6ef4f5285b18343ddf16b294eb",
+      "queries": [
+        {
+          "run": "12-al1",
+          "line": 9,
+          "kind": "hit",
+          "text": "KindJSDocImportTag",
+          "case_sensitive": false,
+          "ocr_sha256": "687c98eb1ac04678afe5e9073a0fefb28b708ff52e93400cb0f93172301f997b"
+        },
+        {
+          "run": "12-al1",
+          "line": 12,
+          "kind": "hit",
+          "text": "KindJSImportDeclaration",
+          "case_sensitive": false,
+          "ocr_sha256": "1fdd5cf75fcf4bb1e02434ab005bf37e895643191c2ebcd2ac883d7f3884391b"
+        },
+        {
+          "run": "12-al1",
+          "line": 162,
+          "kind": "miss",
+          "text": "isExclusivelyTypeOnlyImportOrExport|getModuleSpecifierFromNode",
+          "case_sensitive": false,
+          "ocr_sha256": "4b4d7ac22cee34f92cd16fbe4193b0eb106e185100ea38f72b0190e1affaf933"
+        },
+        {
+          "run": "12-am1",
+          "line": 98,
+          "kind": "truncated",
+          "text": "type Declaration",
+          "case_sensitive": false,
+          "ocr_sha256": "9d21426aff69485d97946af06d8e52e23cc3d03ed666b8bd79743cef38e820e2"
+        }
+      ]
+    },
+    {
+      "id": "76",
+      "repo": "appwrite/appwrite",
+      "pr": "https://github.com/appwrite/appwrite/pull/9999",
+      "merge_base": "e267283fa9981f6f1e7af73d77437ad0bec5a255",
+      "head": "710b8bda565c411ecb23e8b670d0ba7f45d2b3f3",
+      "queries": [
+        {
+          "run": "76-al1",
+          "line": 8,
+          "kind": "hit",
+          "text": "function getEnv",
+          "case_sensitive": false,
+          "ocr_sha256": "2d3d223753f2809a68ec1d5e0b486345ada8525e19167619c5ad1898af5046bb"
+        },
+        {
+          "run": "76-al1",
+          "line": 16,
+          "kind": "miss",
+          "text": "public static function getEnv",
+          "case_sensitive": false,
+          "ocr_sha256": "4b4d7ac22cee34f92cd16fbe4193b0eb106e185100ea38f72b0190e1affaf933"
+        },
+        {
+          "run": "76-al1",
+          "line": 17,
+          "kind": "hit",
+          "text": "_APP_CONSOLE_DOMAIN",
+          "case_sensitive": false,
+          "ocr_sha256": "40ae27b78e978b4226dc0fa7f2167f5ca6052eaa11973f6c5d81a9532cb17188"
+        },
+        {
+          "run": "76-am1",
+          "line": 208,
+          "kind": "timeout",
+          "text": "APPWRITE_FUNCTION_API_ENDPOINT",
+          "case_sensitive": false
+        },
+        {
+          "run": "76-am1",
+          "line": 220,
+          "kind": "timeout",
+          "text": "APPWRITE_SITE_API_ENDPOINT",
+          "case_sensitive": false
+        },
+        {
+          "run": "76-am1",
+          "line": 405,
+          "kind": "truncated",
+          "text": "screenshotDark",
+          "case_sensitive": false,
+          "ocr_sha256": "4ac3be030d9f29e8dec885f274abc715abe6f4a0414b5adc16b78245f21ec79d"
+        },
+        {
+          "run": "76-am1",
+          "line": 527,
+          "kind": "timeout",
+          "text": "API_ENDPOINT",
+          "case_sensitive": false
+        }
+      ]
+    },
+    {
+      "id": "145",
+      "repo": "elastic/elasticsearch",
+      "pr": "https://github.com/elastic/elasticsearch/pull/132077",
+      "merge_base": "63258f49bfc4a9895f40fac8da7ae676a1840aeb",
+      "head": "5e318eba16c2327289af2e96b9c099ec7469acfa",
+      "queries": [
+        {
+          "run": "145-al1",
+          "line": 8,
+          "kind": "hit",
+          "text": "TEST_ENTITLEMENTS",
+          "case_sensitive": false,
+          "ocr_sha256": "f587ec4b45ad7b6c95be3e1f6b8d9f7b6851eda0eb6299a6ee258a0ffc13c05d"
+        },
+        {
+          "run": "145-al1",
+          "line": 27,
+          "kind": "truncated",
+          "text": "randomRepoPath",
+          "case_sensitive": false,
+          "ocr_sha256": "8a7769fd3df91b0244fe8ae4b3284ed430c6e6b307dc0ac0de985ed0991cd4d5"
+        },
+        {
+          "run": "145-al1",
+          "line": 48,
+          "kind": "hit",
+          "text": "new InternalTestCluster(",
+          "case_sensitive": false,
+          "ocr_sha256": "f8ea6d2c6b85e5ad5bd63ab405628e0cbb671efc91c2079b366826d60db22498"
+        },
+        {
+          "run": "145-am1",
+          "line": 98,
+          "kind": "miss",
+          "text": "private class NodeAndClient",
+          "case_sensitive": false,
+          "ocr_sha256": "4b4d7ac22cee34f92cd16fbe4193b0eb106e185100ea38f72b0190e1affaf933"
+        }
+      ]
+    },
+    {
+      "id": "135",
+      "repo": "ClickHouse/ClickHouse",
+      "pr": "https://github.com/ClickHouse/ClickHouse/pull/75218",
+      "merge_base": "4ff4869e3bdd97f7de69f51f994fc7089c6fd412",
+      "head": "36ea28ab28fd93258143ab4312e60e2b5e244843",
+      "queries": [
+        {
+          "run": "135-am1",
+          "line": 25,
+          "kind": "hit",
+          "text": "Identifier parseTableIdentifier",
+          "case_sensitive": false,
+          "ocr_sha256": "3096f907b0a68b126a488641cb605b685ab3bdaa02906e4ce3b4d4ff1b2d67a6"
+        },
+        {
+          "run": "135-am1",
+          "line": 63,
+          "kind": "hit",
+          "text": "define chassert",
+          "case_sensitive": false,
+          "ocr_sha256": "fb48a515d29c574c4b998255862e7139db5fe0da5fb669b5e285c97b8680b724"
+        },
+        {
+          "run": "135-am1",
+          "line": 120,
+          "kind": "miss",
+          "text": "unit_tests_analyzer",
+          "case_sensitive": false,
+          "ocr_sha256": "4b4d7ac22cee34f92cd16fbe4193b0eb106e185100ea38f72b0190e1affaf933"
+        }
+      ]
+    },
+    {
+      "id": "60",
+      "repo": "nodejs/node",
+      "pr": "https://github.com/nodejs/node/pull/57691",
+      "merge_base": "e57841f87e4cc3f4393a1c14cd8ca71dde11b99e",
+      "head": "e8b6c183d46c41b2992c4f5cafceb7f9c6f8710d",
+      "queries": [
+        {
+          "run": "60-am1",
+          "line": 72,
+          "kind": "miss",
+          "text": "test-repl-eval",
+          "case_sensitive": false,
+          "ocr_sha256": "4b4d7ac22cee34f92cd16fbe4193b0eb106e185100ea38f72b0190e1affaf933"
+        }
+      ]
+    }
+  ]
+}
