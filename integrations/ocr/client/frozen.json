@@ -1,0 +1,30 @@
+{
+  "clients": {
+    "native": {
+      "binary": "0be294ad76bfb6926425537c89ebc24becf641e08f66330c14c3cfa407ff8321",
+      "overlay": null,
+      "tool": "54da8461792b3eddc8bc0873d58fb7c4e562bb81f3f146f8b285ebbda7bad7e2"
+    },
+    "zg": {
+      "binary": "4a47e70aff75e123fd6e4db69d24c0005b1c573d4959e3c404c8cb46ca7abf8b",
+      "overlay": "98cf52fa2b85ff0aa07a7613c41868704519d7902fdfe0205746082eee31b316",
+      "tool": "54da8461792b3eddc8bc0873d58fb7c4e562bb81f3f146f8b285ebbda7bad7e2"
+    }
+  },
+  "commit": "e4d87a0e40fe40fe2eb636997ea238ca68c2fadc",
+  "flags": {
+    "native": "-s -w -X main.Version=v1.15.4-8-ge4d87a0e -X main.GitCommit=e4d87a0e -X main.BuildDate=2026-12-28T12:46:57Z",
+    "zg": "-s -w -X main.Version=v1.15.4-8-ge4d87a0e -X main.GitCommit=e4d87a0e -X main.BuildDate=2026-12-28T12:46:57Z -X github.com/alibaba/open-code-review/internal/tool.zgEnabled=1"
+  },
+  "patches": {
+    "r18-gateway.patch": "98cf52fa2b85ff0aa07a7613c41868704519d7902fdfe0205746082eee31b316"
+  },
+  "release": "v1.15.4-8-ge4d87a0e",
+  "toolchain": "go1.26.10.darwin-arm64",
+  "upstream": {
+    "go.mod": "ae9af8bf8cfaef7057ba3369def5056a323066ce798c5fc3074c1882a2674d0f",
+    "go.sum": "11f14615dd8fd4cd118c09ab7250829929d2af6e608f305b3cba6ac811c2c2eb",
+    "internal/agent/agent.go": "114a45049cc97d78fd59a727c3e118c6b52dc390e33d324b3f8618243b4bfd29",
+    "internal/config/toolsconfig/tools.json": "b3a9bbb61664bb8fd37f2b5f0448d4ceca7bbfbd7f5cefd2526e03bb4bc1168f"
+  }
+}

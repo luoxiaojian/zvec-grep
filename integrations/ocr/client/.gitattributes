@@ -1,0 +1,2 @@
+# Unified diff context lines can consist of one space or a space followed by a tab.
+r18-gateway.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
