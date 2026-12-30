@@ -36,6 +36,8 @@ use thiserror::Error;
 use zg_engine::ErrorReport;
 use zg_engine::ZvecGrep;
 pub use zg_transport_mcp::McpToolset;
+#[cfg(feature = "ocr-components")]
+pub use zg_transport_mcp::components;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7999";
 const WATCHER_IDLE_TIMEOUT_SECONDS_ENV: &str = "ZVEC_GREP_WATCHER_IDLE_TIMEOUT_SECONDS";

@@ -10,6 +10,8 @@ mod rg_format;
 mod search_format;
 mod setup;
 
+#[cfg(feature = "ocr-components")]
+pub use code_search::components;
 pub use search_format::SearchPreview;
 
 #[cfg(test)]

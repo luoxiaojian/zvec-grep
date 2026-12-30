@@ -32,6 +32,11 @@ use zg_engine::{
 
 use crate::{IndexOperationProvider, error_result, request};
 
+// The offline OCR worker reuses the frozen v3 path and formatting helpers.
+#[cfg(feature = "ocr-components")]
+#[path = "r14_components.rs"]
+pub mod components;
+
 const DEFAULT_MAX_MATCHES: usize = 100;
 const HARD_MAX_MATCHES: usize = 120;
 const MAX_RG_CANDIDATES: usize = 600;
