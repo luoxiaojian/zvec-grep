@@ -1,0 +1,170 @@
+{
+  "ClickHouse__ClickHouse.tar.gz": {
+    "sha256": "8cbcfdb90ec594014b89523c15377a10d7d7eb1c86d2da31fe76f0808e07b87e",
+    "size": 274790077
+  },
+  "FreeCAD__FreeCAD.tar.gz": {
+    "sha256": "b17148b9f34a0d264a85180bb8cffbaf43bed54a340b1be6bb3c0d2a083220f1",
+    "size": 237269076
+  },
+  "PowerShell__PowerShell.tar.gz": {
+    "sha256": "6c1144d4aa89b090e8565fc46f9202640d7f27642284fc48d6c8235d06c53a05",
+    "size": 23496221
+  },
+  "alibaba__spring-ai-alibaba.tar.gz": {
+    "sha256": "e64c676d1c260b738e2a01c828279a9e954e0d9e38d45deec708fd154461aec9",
+    "size": 85344787
+  },
+  "appwrite__appwrite.tar.gz": {
+    "sha256": "53b54700d495c25edccab018d194f0ca56b3bca5d7bdfc582de6a7f3a153d1ca",
+    "size": 180266582
+  },
+  "astral-sh__uv.tar.gz": {
+    "sha256": "9b5cb75899233574056eba9cbf01abedecae16f059c3f525cb202294a1a852ea",
+    "size": 9064215
+  },
+  "bitcoin__bitcoin.tar.gz": {
+    "sha256": "765d353e568c930c79f912e695d149ac84910f8440d3f382f4f86753b4bcd790",
+    "size": 37014432
+  },
+  "bluewave-labs__Checkmate.tar.gz": {
+    "sha256": "3f1d8bc29b8e56c98d3d156a09c4be55b1cb3094de008f6b7acb81dbd190c2e9",
+    "size": 3969581
+  },
+  "browser-use__browser-use.tar.gz": {
+    "sha256": "0c1bec8af5c21c09221dbb26d25bb7450062bfbfd04cfe7c01911a4c89342135",
+    "size": 7478143
+  },
+  "cline__cline.tar.gz": {
+    "sha256": "4e8311ae289a7098b890bc5562be2b580df5365cf6816cfee64ad2baef260741",
+    "size": 8941347
+  },
+  "comfyanonymous__ComfyUI.tar.gz": {
+    "sha256": "f94264e12c7967329ffa2634e572f1f6a4da43544999a8f67fce666f5a76ce22",
+    "size": 21167165
+  },
+  "dotnet__aspnetcore.tar.gz": {
+    "sha256": "e0263c77ec771c8897a5dc04feed7039b2300adf5457eb893c938fb8fff66166",
+    "size": 54017560
+  },
+  "elastic__elasticsearch.tar.gz": {
+    "sha256": "c0e06da497731fff26390ff1de5fe2eaa625c84016108af70c16d906bdb2a28f",
+    "size": 315845697
+  },
+  "electron__electron.tar.gz": {
+    "sha256": "8afbe2edbadadb50900045ba4bcf2eda4d6b24e812ff11b277b5a5b4b2ef114f",
+    "size": 34360354
+  },
+  "facebook__react.tar.gz": {
+    "sha256": "a9efceee5ce1892bf9dce354d0434b16d00f4358ff94cf3aecd1e285457ed898",
+    "size": 19702246
+  },
+  "filamentphp__filament.tar.gz": {
+    "sha256": "8ee7c8878852689a46415e1a4cd603d8a9039c957860f82b08487255aeeb36f9",
+    "size": 66875924
+  },
+  "gofr-dev__gofr.tar.gz": {
+    "sha256": "f2f4a15c8d304104e85fb5a774f8c3492c670aad62620656ca0678843ef86e9f",
+    "size": 10165096
+  },
+  "google-gemini__gemini-cli.tar.gz": {
+    "sha256": "ae8284c4258ab343aa382dbb2f5853d79a9470e7542279d69bcb44da5d34973d",
+    "size": 12560641
+  },
+  "immich-app__immich.tar.gz": {
+    "sha256": "ad85b9069a6a326643153e1f3db8a1ea7999ce7221e32c1a0c41cb2759f58726",
+    "size": 172274957
+  },
+  "infiniflow__ragflow.tar.gz": {
+    "sha256": "ec69f0ffaa3051e6e8de104c020655471c14219e367b23dd78aab94603518983",
+    "size": 96960776
+  },
+  "juspay__hyperswitch.tar.gz": {
+    "sha256": "83f3fd4ae02f5b87ea65895091483f308c609cb618b1ea79b4e791ac69842612",
+    "size": 135655313
+  },
+  "kestra-io__kestra.tar.gz": {
+    "sha256": "2471cc37e27735b69a03baf509bfaf74198d1a5de5e667715c383583e2a83724",
+    "size": 14004415
+  },
+  "keycloak__keycloak.tar.gz": {
+    "sha256": "54f27c1b628959d4c5b86b1b62bc6d7c7edffd6f2201bec1abce2a9ef36bc802",
+    "size": 109087199
+  },
+  "langflow-ai__langflow.tar.gz": {
+    "sha256": "69709d7e73fb0a6ec684d78001a6138f58fd75dca4c681ad6143ccdf2e062f6a",
+    "size": 348874642
+  },
+  "libsdl-org__SDL.tar.gz": {
+    "sha256": "07e279079a78408cdf1c7b56c34af880cb6ddea4dd6787346b9689fc0ff5e253",
+    "size": 34176581
+  },
+  "linera-io__linera-protocol.tar.gz": {
+    "sha256": "6c5ad54ad44c3e6e8991dfdf35b7b10c2bc075095706e689ac417767acd889e8",
+    "size": 9224112
+  },
+  "lvgl__lvgl.tar.gz": {
+    "sha256": "081d2ab26ccdf769fbe15f855ec002f60e54d8bab4fb2d43a5fe8253f2085f5d",
+    "size": 222322337
+  },
+  "microsoft__typescript-go.tar.gz": {
+    "sha256": "4616ea5ee4a7f03172f460eb4e290af336f345574e227dddf68cf44c44849a6a",
+    "size": 75887251
+  },
+  "mpv-player__mpv.tar.gz": {
+    "sha256": "11f23dfb1b287c10e3ceef990f9a4a1bd3820be7e496e60a2202fc9dbcc5409f",
+    "size": 7969619
+  },
+  "mrdoob__three.js.tar.gz": {
+    "sha256": "e7007a9ee3259ac2b21e369bf4170694312bfee9dc4fc94c170cf157e63eb2ae",
+    "size": 739688167
+  },
+  "mudler__LocalAI.tar.gz": {
+    "sha256": "77819626be863a5c811cfcba0eed6fd50b07f5070841765a6b20a12b4b1ecbb8",
+    "size": 9636714
+  },
+  "nodejs__node.tar.gz": {
+    "sha256": "e9c0284f51d29184175f6f7d01ab38db9b7b38980e5f3317647934c3c60b4e8e",
+    "size": 256579892
+  },
+  "ollama__ollama.tar.gz": {
+    "sha256": "9fb4760e74945975662e823571923257a6db649862e6f2c7ecb4cb5ccc7bc469",
+    "size": 19988546
+  },
+  "openai__codex.tar.gz": {
+    "sha256": "7517ffc44c09a4cae886b54e9c96b303ade1b7479336ab04fc6b26371f37138d",
+    "size": 54576301
+  },
+  "opencv__opencv.tar.gz": {
+    "sha256": "c9552b482fffd05917e104842dea89ae2ba2ada42f4db1a8f5d640ac34e7617b",
+    "size": 191108740
+  },
+  "ppy__osu.tar.gz": {
+    "sha256": "15e26fed8f28d9130118f4ed1dd51048ba04b9fcfdd4e41926642d44914bedc6",
+    "size": 45546233
+  },
+  "sveltejs__svelte.tar.gz": {
+    "sha256": "c35c4bd83af412c04e0070afd43c4e6285724cc4fc7e3efe94776d095fdaabcf",
+    "size": 5606415
+  },
+  "symfony__symfony.tar.gz": {
+    "sha256": "237fac5bd702480e9915eb33ec742dcfe35bdc5668b4d3bd872d8fe3ea74c87e",
+    "size": 38344582
+  },
+  "timescale__timescaledb.tar.gz": {
+    "sha256": "af11c01daef0a88b3b5cc0c89e60f2d20d8f32b18f8dd9b6019ea24cf8f8edf5",
+    "size": 16916145
+  },
+  "unionlabs__union.tar.gz": {
+    "sha256": "2822b447d997704e1874bbf2163c26a073cfdfb143b0ccac9a8bcc2206a6e154",
+    "size": 15629653
+  },
+  "valkey-io__valkey.tar.gz": {
+    "sha256": "d7126de939c3147cfb3b0527d4250483adaf318c9bc247294ea1cef509d57431",
+    "size": 10029634
+  },
+  "vllm-project__vllm.tar.gz": {
+    "sha256": "e367012003a81a5a295a26d4c8a729ad7f9c05152c8857dc6f751d855234ef06",
+    "size": 29239597
+  }
+}

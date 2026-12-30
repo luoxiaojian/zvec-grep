@@ -47,7 +47,28 @@ python3 -B integrations/ocr/smoke.py --zg rust/target/release/zg \
 1. [构建两份 OCR 客户端](client/CLIENT.md)，用 [frozen.json](client/frozen.json) 检查代码、补丁、工具和二进制摘要。
 2. [准备源码、建库、探针与评审命令](adapter/ADAPTER.md)。`new` 绑定 PR head，`old` 绑定 merge-base。OCR 的 `--from` 仍传 PR base。各后端和版本侧独立使用可写目录、索引、HOME 和进程。
 3. [snapshots.json](snapshots.json) 有 148 条 PR 的 URL、base、head、merge-base、Git tree、FTS 过滤器、排除路径摘要和分组摘要。[prepare_pair.py](prepare_pair.py) 用本地 Git 对象核对内容并从路径摘要恢复排除项。共 296 个快照，其中 76 个有排除项。保留源仓库及其 Git 对象，检出副本会引用它们。索引命令中的 `--embedding` 沿用历史配置，是否跳过向量以构建特性和 `schema.fts_only` 为准。
-4. 真实评审和判分需要另行配置模型服务与 AACR-Bench v2.1 数据。公开分支只提供历史结果复算、检索回放及单 PR 接入。源码快照、索引归档、历史分组正文、原始 trace、评论、参考答案、判分缓存、模型代理及凭据均未打包。分组摘要是对 `json.dumps(groups, sort_keys=True, separators=(',', ':')).encode()` 的 SHA-256，供已有私有分组的环境核验。单凭摘要无法重建分组。
+4. 只查看[历史结果](results/RESULTS.md)无需私有文件。复跑固定分组时，仅需将交接人提供的分组配置原样保存为仓库根目录下的 `.cache/ocr-r22/frozen.json`（与公开的 `client/frozen.json` 构建记录不同）。不要提交此文件或运行结果。
+
+## 三组复测
+
+从仓库根目录执行，需要 Go 1.26.10 及支持 `GIT_ATTR_SOURCE` 的 Git。本机验证使用 Git 2.54。脚本获取固定版 OCR、公开 AACR v2.1 参考和[官方源码快照](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench-repos)，校验后按需重建全文和图索引。
+
+```sh
+B=integrations/ocr/bench
+python3 -B "$B/build.py"
+python3 -B "$B/fetch.py" --case gofr-dev__gofr@49ab394
+python3 -B "$B/run.py" smoke
+```
+
+`smoke` 使用本地模拟回复验证三条检索链路，不产生新评分。全量执行前通过环境变量设置 `DASHSCOPE_API_KEY`，专属工作空间另设 `DASHSCOPE_BASE_URL`。下方 `live` 会向 DashScope 发送评审和判分材料并产生费用。请在获授权的环境执行。
+
+```sh
+python3 -B "$B/fetch.py" --all
+python3 -B "$B/run.py" check
+python3 -B "$B/run.py" live --all --jobs 3
+```
+
+默认同批运行 `native`、`v3`、`aligned`。重复同一命令可复用完成的评审和判分。查看 `.cache/ocr-r22/run-live/summary.json` 的 `common`。原 R22 只包含两个增强组，此处原生也使用同一份固定分组。
 
 ## 已验证的范围
 

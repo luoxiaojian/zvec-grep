@@ -1,0 +1,612 @@
+{
+  "zg_commit": "d2228bedea9363b5874b284b2217b2bd45f13b39",
+  "ocr_commit": "e4d87a0e40fe40fe2eb636997ea238ca68c2fadc",
+  "settings": [
+    "--format",
+    "json",
+    "--audience",
+    "agent",
+    "--effort",
+    "medium",
+    "--concurrency",
+    "8",
+    "--timeout",
+    "30",
+    "--max-tools",
+    "50"
+  ],
+  "cases": {
+    "microsoft__typescript-go@b970689": [
+      "v3",
+      3271467298
+    ],
+    "PowerShell__PowerShell@ec952ce": [
+      "aligned",
+      1640732921
+    ],
+    "ClickHouse__ClickHouse@3eee886": [
+      "aligned",
+      3539189453
+    ],
+    "langflow-ai__langflow@b1cbdba": [
+      "v3",
+      334227811
+    ],
+    "lvgl__lvgl@e526b2a": [
+      "v3",
+      735344449
+    ],
+    "dotnet__aspnetcore@2f372e8": [
+      "aligned",
+      3595063338
+    ],
+    "valkey-io__valkey@8b2137d": [
+      "aligned",
+      397247723
+    ],
+    "valkey-io__valkey@36f37c0": [
+      "v3",
+      403580444
+    ],
+    "ollama__ollama@b6002f6": [
+      "v3",
+      451711708
+    ],
+    "FreeCAD__FreeCAD@ec3da2e": [
+      "aligned",
+      3398200780
+    ],
+    "keycloak__keycloak@21d4538": [
+      "aligned",
+      2544951847
+    ],
+    "cline__cline@cb4d5c9": [
+      "v3",
+      61898678
+    ],
+    "immich-app__immich@5f47591": [
+      "v3",
+      487102838
+    ],
+    "gofr-dev__gofr@2c0c099": [
+      "aligned",
+      296864460
+    ],
+    "timescale__timescaledb@f84194c": [
+      "aligned",
+      460234754
+    ],
+    "dotnet__aspnetcore@742f022": [
+      "v3",
+      3591919731
+    ],
+    "FreeCAD__FreeCAD@870d7f5": [
+      "v3",
+      3382965569
+    ],
+    "ClickHouse__ClickHouse@fd6ba0c": [
+      "aligned",
+      3618892846
+    ],
+    "FreeCAD__FreeCAD@a050e42": [
+      "aligned",
+      3376364220
+    ],
+    "google-gemini__gemini-cli@c6e6248": [
+      "v3",
+      359872540
+    ],
+    "FreeCAD__FreeCAD@eb761fd": [
+      "v3",
+      3393166865
+    ],
+    "facebook__react@be58f26": [
+      "aligned",
+      734444807
+    ],
+    "elastic__elasticsearch@5e318eb": [
+      "aligned",
+      11938851340
+    ],
+    "cline__cline@419534c": [
+      "v3",
+      206585892
+    ],
+    "opencv__opencv@79afad9": [
+      "v3",
+      2800704924
+    ],
+    "lvgl__lvgl@a0067e3": [
+      "aligned",
+      802073276
+    ],
+    "keycloak__keycloak@04ad5d5": [
+      "aligned",
+      2565840152
+    ],
+    "bluewave-labs__Checkmate@29e03a6": [
+      "v3",
+      52379634
+    ],
+    "facebook__react@b045f18": [
+      "v3",
+      708608215
+    ],
+    "opencv__opencv@e3e45c8": [
+      "aligned",
+      2778900233
+    ],
+    "mpv-player__mpv@ff45a81": [
+      "aligned",
+      212481323
+    ],
+    "linera-io__linera-protocol@3535ddb": [
+      "v3",
+      430083348
+    ],
+    "unionlabs__union@d840723": [
+      "v3",
+      601226970
+    ],
+    "elastic__elasticsearch@2adcb2d": [
+      "aligned",
+      17966370429
+    ],
+    "ClickHouse__ClickHouse@3143520": [
+      "aligned",
+      3564677673
+    ],
+    "ollama__ollama@0b52f18": [
+      "v3",
+      433051792
+    ],
+    "ollama__ollama@2ed14f2": [
+      "v3",
+      430263950
+    ],
+    "cline__cline@2195a68": [
+      "aligned",
+      196481744
+    ],
+    "valkey-io__valkey@1379171": [
+      "aligned",
+      416615200
+    ],
+    "langflow-ai__langflow@6239290": [
+      "v3",
+      382256326
+    ],
+    "sveltejs__svelte@44bec4c": [
+      "v3",
+      425207814
+    ],
+    "langflow-ai__langflow@9513d15": [
+      "aligned",
+      481321099
+    ],
+    "mpv-player__mpv@0729afe": [
+      "aligned",
+      210452751
+    ],
+    "bitcoin__bitcoin@724546e": [
+      "v3",
+      723850058
+    ],
+    "cline__cline@ca7f02b": [
+      "v3",
+      216985112
+    ],
+    "comfyanonymous__ComfyUI@4936d01": [
+      "aligned",
+      226500936
+    ],
+    "ClickHouse__ClickHouse@40a4654": [
+      "aligned",
+      3477303729
+    ],
+    "infiniflow__ragflow@2d06022": [
+      "v3",
+      290115817
+    ],
+    "timescale__timescaledb@7148e5c": [
+      "v3",
+      428952559
+    ],
+    "dotnet__aspnetcore@8ac940f": [
+      "aligned",
+      4792474336
+    ],
+    "appwrite__appwrite@710b8bd": [
+      "aligned",
+      1144869307
+    ],
+    "immich-app__immich@9032c7e": [
+      "v3",
+      488564122
+    ],
+    "elastic__elasticsearch@5e604e4": [
+      "v3",
+      12043188873
+    ],
+    "elastic__elasticsearch@902352a": [
+      "aligned",
+      16981294533
+    ],
+    "elastic__elasticsearch@a6a4623": [
+      "aligned",
+      17043839323
+    ],
+    "libsdl-org__SDL@1526727": [
+      "v3",
+      899129558
+    ],
+    "kestra-io__kestra@3c2a276": [
+      "v3",
+      403156625
+    ],
+    "electron__electron@6084595": [
+      "aligned",
+      378762841
+    ],
+    "langflow-ai__langflow@bcfe6f9": [
+      "aligned",
+      359555715
+    ],
+    "comfyanonymous__ComfyUI@b55c224": [
+      "v3",
+      345033221
+    ],
+    "mudler__LocalAI@e466450": [
+      "v3",
+      200251283
+    ],
+    "comfyanonymous__ComfyUI@cfc3122": [
+      "aligned",
+      379779665
+    ],
+    "ClickHouse__ClickHouse@cc96255": [
+      "aligned",
+      3477707113
+    ],
+    "dotnet__aspnetcore@0ce67cd": [
+      "v3",
+      3526804196
+    ],
+    "comfyanonymous__ComfyUI@4dcd698": [
+      "v3",
+      273302377
+    ],
+    "nodejs__node@e8b6c18": [
+      "aligned",
+      5383648006
+    ],
+    "elastic__elasticsearch@10d682d": [
+      "aligned",
+      17755369020
+    ],
+    "ppy__osu@748ab3d": [
+      "v3",
+      1420759920
+    ],
+    "bluewave-labs__Checkmate@32b54dd": [
+      "v3",
+      91547819
+    ],
+    "ClickHouse__ClickHouse@f9d51fa": [
+      "aligned",
+      3478617892
+    ],
+    "keycloak__keycloak@460f800": [
+      "aligned",
+      2481695908
+    ],
+    "microsoft__typescript-go@45c0de9": [
+      "v3",
+      3246299676
+    ],
+    "ClickHouse__ClickHouse@d67628c": [
+      "v3",
+      3476987324
+    ],
+    "gofr-dev__gofr@c1a26ad": [
+      "aligned",
+      341269924
+    ],
+    "immich-app__immich@91b3b6a": [
+      "aligned",
+      444703247
+    ],
+    "ppy__osu@87697a7": [
+      "v3",
+      1312160804
+    ],
+    "mpv-player__mpv@0b0330f": [
+      "v3",
+      212309659
+    ],
+    "PowerShell__PowerShell@ea07b93": [
+      "aligned",
+      1643624163
+    ],
+    "bitcoin__bitcoin@e98c51f": [
+      "aligned",
+      739077415
+    ],
+    "elastic__elasticsearch@a9973f6": [
+      "v3",
+      16925991259
+    ],
+    "FreeCAD__FreeCAD@699b45c": [
+      "v3",
+      3396506287
+    ],
+    "filamentphp__filament@77874d0": [
+      "aligned",
+      399993464
+    ],
+    "openai__codex@8c952af": [
+      "aligned",
+      210383072
+    ],
+    "ollama__ollama@c2d08dd": [
+      "v3",
+      504292918
+    ],
+    "google-gemini__gemini-cli@6fd8269": [
+      "v3",
+      218042586
+    ],
+    "infiniflow__ragflow@a63caa1": [
+      "aligned",
+      238726055
+    ],
+    "elastic__elasticsearch@e38d20c": [
+      "aligned",
+      11461726674
+    ],
+    "keycloak__keycloak@805c204": [
+      "v3",
+      2556429520
+    ],
+    "electron__electron@c486457": [
+      "v3",
+      376482627
+    ],
+    "electron__electron@2cc5656": [
+      "aligned",
+      371916366
+    ],
+    "immich-app__immich@d38f1f5": [
+      "aligned",
+      487237737
+    ],
+    "browser-use__browser-use@0b21e50": [
+      "v3",
+      49296506
+    ],
+    "vllm-project__vllm@3fe1893": [
+      "v3",
+      596413957
+    ],
+    "cline__cline@7d18fb9": [
+      "aligned",
+      73847270
+    ],
+    "sveltejs__svelte@4bf1f91": [
+      "aligned",
+      406602124
+    ],
+    "lvgl__lvgl@9cce37c": [
+      "v3",
+      684435776
+    ],
+    "keycloak__keycloak@2373a48": [
+      "v3",
+      2539991967
+    ],
+    "elastic__elasticsearch@dc8943f": [
+      "aligned",
+      18713813399
+    ],
+    "juspay__hyperswitch@0231de6": [
+      "aligned",
+      1567593032
+    ],
+    "browser-use__browser-use@72f1585": [
+      "v3",
+      120433227
+    ],
+    "google-gemini__gemini-cli@e7ed0a4": [
+      "v3",
+      144228450
+    ],
+    "elastic__elasticsearch@4d9b96f": [
+      "aligned",
+      17460155020
+    ],
+    "ClickHouse__ClickHouse@36ea28a": [
+      "aligned",
+      3530461171
+    ],
+    "immich-app__immich@7e2009f": [
+      "v3",
+      656709273
+    ],
+    "immich-app__immich@b7a1255": [
+      "v3",
+      487252669
+    ],
+    "filamentphp__filament@d47632c": [
+      "aligned",
+      400149380
+    ],
+    "elastic__elasticsearch@a3bac5f": [
+      "aligned",
+      11101132671
+    ],
+    "elastic__elasticsearch@761281a": [
+      "v3",
+      17165110001
+    ],
+    "vllm-project__vllm@134705b": [
+      "v3",
+      530279885
+    ],
+    "comfyanonymous__ComfyUI@0bb6023": [
+      "aligned",
+      286376477
+    ],
+    "elastic__elasticsearch@e355340": [
+      "aligned",
+      11345926017
+    ],
+    "gofr-dev__gofr@5e284ae": [
+      "v3",
+      341823775
+    ],
+    "ClickHouse__ClickHouse@79224f2": [
+      "v3",
+      3521973280
+    ],
+    "infiniflow__ragflow@f189316": [
+      "aligned",
+      242750971
+    ],
+    "microsoft__typescript-go@100dbc5": [
+      "aligned",
+      3151390502
+    ],
+    "keycloak__keycloak@79dbba9": [
+      "v3",
+      2507128276
+    ],
+    "google-gemini__gemini-cli@77ea28a": [
+      "v3",
+      171651530
+    ],
+    "symfony__symfony@6478705": [
+      "aligned",
+      2372945336
+    ],
+    "FreeCAD__FreeCAD@e596925": [
+      "aligned",
+      3376414956
+    ],
+    "FreeCAD__FreeCAD@39c5968": [
+      "v3",
+      3396482472
+    ],
+    "browser-use__browser-use@aab7b3b": [
+      "v3",
+      46568244
+    ],
+    "mrdoob__three.js@b55b9e9": [
+      "aligned",
+      1422043565
+    ],
+    "lvgl__lvgl@4a57db3": [
+      "aligned",
+      672471972
+    ],
+    "linera-io__linera-protocol@024925d": [
+      "v3",
+      228630082
+    ],
+    "google-gemini__gemini-cli@0fa1bd7": [
+      "v3",
+      318507034
+    ],
+    "infiniflow__ragflow@7051234": [
+      "aligned",
+      248234616
+    ],
+    "microsoft__typescript-go@1a84d8d": [
+      "aligned",
+      3142561533
+    ],
+    "ollama__ollama@af112d6": [
+      "v3",
+      417713704
+    ],
+    "vllm-project__vllm@075f1b5": [
+      "v3",
+      382886396
+    ],
+    "cline__cline@d0a8db8": [
+      "aligned",
+      193503836
+    ],
+    "kestra-io__kestra@0ec45f0": [
+      "aligned",
+      396181215
+    ],
+    "gofr-dev__gofr@49ab394": [
+      "v3",
+      334892020
+    ],
+    "cline__cline@f098af0": [
+      "v3",
+      257169997
+    ],
+    "timescale__timescaledb@2568b01": [
+      "aligned",
+      429061809
+    ],
+    "bitcoin__bitcoin@4ba2e48": [
+      "aligned",
+      720301925
+    ],
+    "microsoft__typescript-go@892b4a3": [
+      "v3",
+      3227153312
+    ],
+    "alibaba__spring-ai-alibaba@4bc7305": [
+      "v3",
+      296275128
+    ],
+    "filamentphp__filament@871ec75": [
+      "aligned",
+      427965547
+    ],
+    "FreeCAD__FreeCAD@290bdc7": [
+      "aligned",
+      3398130211
+    ],
+    "astral-sh__uv@ed57db2": [
+      "v3",
+      381986302
+    ],
+    "kestra-io__kestra@06e7c6e": [
+      "v3",
+      604819929
+    ],
+    "vllm-project__vllm@a800045": [
+      "aligned",
+      488064299
+    ],
+    "libsdl-org__SDL@96dfef3": [
+      "aligned",
+      893825302
+    ],
+    "gofr-dev__gofr@dc0b3e6": [
+      "v3",
+      280356769
+    ],
+    "google-gemini__gemini-cli@d64b61e": [
+      "v3",
+      345430200
+    ],
+    "mpv-player__mpv@dbd327d": [
+      "aligned",
+      212231663
+    ],
+    "ClickHouse__ClickHouse@f9987c8": [
+      "aligned",
+      3479235078
+    ],
+    "alibaba__spring-ai-alibaba@3555a95": [
+      "v3",
+      291751564
+    ]
+  }
+}
