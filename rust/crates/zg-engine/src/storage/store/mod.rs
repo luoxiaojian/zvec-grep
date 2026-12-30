@@ -91,6 +91,9 @@ struct SchemaRecord {
     path_encoding: PathEncoding,
     embeddings: Vec<EmbeddingModelInfo>,
     fts: crate::domain::FtsConfig,
+    // Legacy indexes always contain vectors. Keep their serialized schema unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fts_only: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,10 +108,12 @@ impl SchemaRecord {
             path_encoding: PathEncoding::Components,
             embeddings: embeddings.to_vec(),
             fts,
+            fts_only: crate::fts_only(),
         }
     }
 
     fn validate(self) -> EngineResult<Self> {
+        fragments::validate_mode(self.fts_only)?;
         validate_models(&self.embeddings).map_err(|error| {
             EngineError::storage_failure(format!(
                 "invalid stored embedding model information: {error}"
@@ -424,6 +429,11 @@ impl IndexStore {
         filter: Option<&StorageSearchFilter>,
     ) -> EngineResult<Vec<StorageSearchHit>> {
         let shared = self.shared()?;
+        if crate::fts_only() {
+            return Err(EngineError::unsupported(
+                "vector search is unavailable in an FTS-only build",
+            ));
+        }
         validate_vector(vector, model_schema(&shared.schema, model)?)?;
         self.read(|state| {
             if limit == 0 || fragments::empty_filter(filter) {
@@ -896,7 +906,16 @@ fn validate_batch(
     }
     fragments::validate_projections(entities, entries)?;
     for entry in entries {
-        validate_vector(&entry.vector, model_schema(schema, &entry.model)?)?;
+        let model = model_schema(schema, &entry.model)?;
+        if crate::fts_only() {
+            if !entry.vector.is_empty() {
+                return Err(EngineError::invalid_argument(
+                    "FTS-only projections cannot contain embedding vectors",
+                ));
+            }
+        } else {
+            validate_vector(&entry.vector, model)?;
+        }
     }
     Ok(())
 }

@@ -30,6 +30,11 @@ use api::{
 
 pub use error::{EngineError, EngineResult, ErrorReport, ErrorSite};
 
+/// Keep one storage format throughout the process, including daemon workers.
+pub(crate) const fn fts_only() -> bool {
+    cfg!(feature = "fts-only")
+}
+
 /// Process-level resource counts used by resident daemon diagnostics.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct EngineRuntimeSnapshot {

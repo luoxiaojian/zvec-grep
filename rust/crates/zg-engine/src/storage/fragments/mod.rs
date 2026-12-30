@@ -1,4 +1,4 @@
-//! Search projections: one zvec collection per embedding model, with FTS and FP16 vectors.
+//! Search projections: one zvec collection per model, with FTS and optional FP16 vectors.
 
 use std::{
     borrow::Cow,
@@ -33,6 +33,23 @@ use crate::{
 
 const MAX_TOP_K: usize = 100_000;
 
+/// Check both the persisted storage descriptor and the physical collection on open.
+/// zvec ignores the supplied creation schema when a collection already exists.
+pub(super) fn validate_mode(stored_fts_only: bool) -> EngineResult<()> {
+    if stored_fts_only != crate::fts_only() {
+        let (stored, requested) = if stored_fts_only {
+            ("FTS-only", "vector-enabled")
+        } else {
+            ("vector-enabled", "FTS-only")
+        };
+        return Err(EngineError::storage_failure(format!(
+            "stored index is {stored} but this build requires {requested} storage"
+        ))
+        .with_help("Use the matching build or create a separate index in a fresh workspace."));
+    }
+    Ok(())
+}
+
 pub(super) struct Fragments {
     indexes: BTreeMap<String, Collection>,
 }
@@ -64,6 +81,8 @@ impl Fragments {
                 &fragments_schema(dimension, metric, fts)?,
                 read_only,
             )?;
+            let schema = native(collection.schema(), "read fragment schema")?;
+            validate_mode(!schema.has_field("embedding"))?;
             if indexes
                 .insert(embedding.model().reference(), collection)
                 .is_some()
@@ -114,10 +133,12 @@ impl Fragments {
                 doc.add_string("text", &replace_nul_with_space(&entry.fts_text)),
                 "encode searchable text",
             )?;
-            native(
-                doc.add_vector_f16("embedding", &encode_embedding(&entry.vector)),
-                "encode embedding vector",
-            )?;
+            if !crate::fts_only() {
+                native(
+                    doc.add_vector_f16("embedding", &encode_embedding(&entry.vector)),
+                    "encode embedding vector",
+                )?;
+            }
             projections
                 .entry(entry.model.clone())
                 .or_default()
@@ -360,6 +381,9 @@ fn fragments_schema(
         "attach full-text index",
     )?;
     native(schema.add_field(&text), "add full-text field")?;
+    if crate::fts_only() {
+        return Ok(schema);
+    }
 
     let mut vector = native(
         FieldSchema::new("embedding", DataType::VectorFp16, false, dimension),

@@ -860,9 +860,12 @@ async fn index_candidates_inner<'context>(
             }
         };
 
-        if prepared.fragments.is_empty() {
+        if crate::fts_only() || prepared.fragments.is_empty() {
+            // Preserve fragment boundaries and lexical projections. Never prepare
+            // a model, enqueue inference or allocate any vector components.
             let commit_started = Instant::now();
-            let detail = commit_file(context.storage, prepared, Vec::new(), &mut stats)?;
+            let vectors = vec![Vec::new(); prepared.fragments.len()];
+            let detail = commit_file(context.storage, prepared, vectors, &mut stats)?;
             operation
                 .timings
                 .record("index_commit", commit_started.elapsed(), 1);
@@ -1336,12 +1339,16 @@ fn prepare_fragments(
                     entity_id: entity.id().clone(),
                     fragment_id: fragment.id.clone(),
                     fts_text: lexical_text(&content, entity.metadata(), code_path),
-                    embedding_content: vector_content_for_fragment_with_path(
-                        &content,
-                        entity.metadata(),
-                        code_path,
-                        max_chars,
-                    ),
+                    embedding_content: if crate::fts_only() {
+                        Vec::new()
+                    } else {
+                        vector_content_for_fragment_with_path(
+                            &content,
+                            entity.metadata(),
+                            code_path,
+                            max_chars,
+                        )
+                    },
                 })
             })
         })

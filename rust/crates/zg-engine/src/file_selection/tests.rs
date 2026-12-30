@@ -928,7 +928,7 @@ async fn macos_watcher_with_scan_policy_observes_nested_ignore_symlinks_and_igno
         .expect("nested ignore symlink");
     write(&root, "src/generated.rs", "fn gen() {}\n");
 
-    let spec = ScanPolicy::root_spec(&root, &ScanRules::default(), false).expect("root spec");
+    let spec = ScanPolicy::root_spec(&root, &ScanRules::default()).expect("root spec");
     assert!(!spec.follow);
     let factory = NativeWatcherFactory::default().with_config(NativeWatcherConfig {
         debounce: Duration::from_millis(20),

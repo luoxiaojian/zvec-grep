@@ -54,6 +54,11 @@ pub(crate) async fn context(
     wait.check_cancelled()?;
     let requested_root = resolve_directory(options.root.as_deref())?;
     let request = normalize_context_request(options)?;
+    if crate::fts_only() && request.uses_vectors() {
+        return Err(EngineError::unsupported(
+            "This FTS-only build cannot run vector or hybrid search. Use --fts or --rg.",
+        ));
+    }
     let Some((source_root, layout)) = find_nearest_workspace(&requested_root)? else {
         return Err(workspace_index_unavailable(
             &requested_root,
@@ -326,6 +331,11 @@ fn search_model_request(
     schema: &crate::domain::EmbeddingModelInfo,
     options: &ContextOptions,
 ) -> Result<ModelRuntimeRequest, EngineError> {
+    if crate::fts_only() {
+        return Err(EngineError::unsupported(
+            "This FTS-only build cannot load query embedding models.",
+        ));
+    }
     let reference = schema.model().reference();
     if options
         .authorization_model

@@ -285,6 +285,7 @@ impl result::WorkspaceIndexInfo {
             embedding: workspace
                 .index()
                 .descriptor()
+                .filter(|_| !crate::fts_only())
                 .map(|index| index.default_embedding_model().into()),
             fts: workspace
                 .index()

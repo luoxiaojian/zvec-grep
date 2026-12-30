@@ -499,6 +499,90 @@ fn schema() -> EmbeddingModelInfo {
 }
 
 #[test]
+fn fts_only_schema_rejects_cross_mode_reads_and_writes() {
+    let root = tempfile::tempdir().expect("storage");
+    let path = root.path().join("schema.json");
+    let mut record = SchemaRecord::new(&[schema()], crate::domain::FtsConfig::default());
+    record.fts_only = !crate::fts_only();
+    let contents = serde_json::to_vec(&record).expect("encode other mode");
+    fs::write(&path, &contents).expect("write other mode");
+    for options in [
+        WorkspaceIndexStorageOptions::ReadOnly {
+            graph_enabled: false,
+            storage_path: root.path().to_owned(),
+        },
+        WorkspaceIndexStorageOptions::ReadWrite {
+            fts: crate::domain::FtsConfig::default(),
+            graph_enabled: false,
+            storage_path: root.path().to_owned(),
+            embeddings: vec![schema()],
+        },
+    ] {
+        let error = IndexStore::open(options).err().expect("incompatible mode");
+        assert!(error.message().contains("FTS-only"));
+        assert!(error.message().contains("vector-enabled"));
+        assert_eq!(fs::read(&path).expect("unchanged schema"), contents);
+        assert!(!IndexLayout::new(root.path()).files_dir().exists());
+    }
+}
+
+#[test]
+fn fts_only_storage_preserves_text_and_symbols_across_reopen() {
+    let root = tempfile::tempdir().expect("storage");
+    let writer = open_graph(root.path());
+    let vector = vec![1.0, 0.0, 0.0];
+    let (file, mut entry) = fixture(Some(&writer), "first", "orchard", Vec::new());
+    if !crate::fts_only() {
+        entry.vector.clone_from(&vector);
+    }
+    writer
+        .replace_fixture_file(&file, std::slice::from_ref(&entry))
+        .expect("store projection");
+    let mut invalid = entry.clone();
+    invalid.vector = if crate::fts_only() {
+        vector.clone()
+    } else {
+        Vec::new()
+    };
+    writer
+        .replace_fixture_file(&file, &[invalid])
+        .expect_err("reject projection for the other mode");
+    writer.close().expect("close writer");
+
+    let reader = open(root.path(), true);
+    reader
+        .read(|state| {
+            let schema = state
+                .fragments
+                .collection(&entry.model)?
+                .schema()
+                .expect("schema");
+            assert_eq!(schema.has_field("embedding"), !crate::fts_only());
+            assert_eq!(schema.has_index("embedding"), !crate::fts_only());
+            assert!(schema.has_index("text"));
+            Ok(())
+        })
+        .expect("check native schema");
+    let hits = reader.search_fts("orchard", 5, None).expect("read FTS");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&hits[0].entity_id, entry.entity.id());
+    let symbols = reader
+        .read_snapshot(|view| {
+            view.ensure_graph()?;
+            view.find_symbol_entity_ids("quoted'\\name\0suffix", None)
+        })
+        .expect("read symbol");
+    assert_eq!(symbols, [entry.entity.id().clone()]);
+    let ann = reader.search_vector(&entry.model, &vector, 1, None);
+    if crate::fts_only() {
+        assert_eq!(ann.expect_err("no ANN").code(), EngineError::UNSUPPORTED);
+    } else {
+        assert_eq!(ann.expect("read ANN").len(), 1);
+    }
+    reader.close().expect("close reader");
+}
+
+#[test]
 fn stored_model_info_preserves_metadata_and_only_checks_index_fields() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let home = directory.path();
@@ -522,10 +606,13 @@ fn stored_model_info_preserves_metadata_and_only_checks_index_fields() {
     let descriptor = home.join("schema.json");
     let persisted = fs::read(&descriptor).expect("read descriptor");
     let record: serde_json::Value = serde_json::from_slice(&persisted).expect("descriptor JSON");
-    assert_eq!(
-        record,
-        serde_json::json!({"path_encoding": "components", "embeddings": [original], "fts": crate::domain::FtsConfig::default()})
-    );
+    let mut expected = serde_json::json!({
+        "path_encoding": "components", "embeddings": [original], "fts": crate::domain::FtsConfig::default()
+    });
+    if crate::fts_only() {
+        expected["fts_only"] = serde_json::json!(true);
+    }
+    assert_eq!(record, expected);
     assert_eq!(
         read_json::<SchemaRecord>(&descriptor)
             .expect("read model info")

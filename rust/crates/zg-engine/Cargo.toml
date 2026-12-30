@@ -9,6 +9,8 @@ publish.workspace = true
 
 [features]
 default = []
+# Dedicated benchmark binary. Incompatible with vector-enabled stores.
+fts-only = []
 # Matching CUDA builds reuse the pinned native SDK; custom CUDA/Vulkan
 # configurations require source toolchains. Runtime CPU fallback is unchanged.
 cuda = [
